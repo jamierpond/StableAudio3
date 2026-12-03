@@ -32,16 +32,19 @@ Tensor withLocalConditioning(ComputePass& pass,
     auto zeros = std::vector<float>((std::size_t) config.localAddCondDim, 0.f);
     auto zerosTensor =
         Tensor::fromHostF32(zeros.data(), {1, config.localAddCondDim}, device);
-    auto localH =
-        linear(pass, zerosTensor, layer.toLocalEmbed0Weight, &layer.toLocalEmbed0Bias, device);
+    auto localH = linear(pass,
+                         zerosTensor,
+                         layer.toLocalEmbed0Weight,
+                         &layer.toLocalEmbed0Bias,
+                         device);
     localH = applyActivation(pass, localH, ActivationKind::SiLU, device);
-    auto localEmb =
-        linear(pass, localH, layer.toLocalEmbed2Weight, &layer.toLocalEmbed2Bias, device);
+    auto localEmb = linear(
+        pass, localH, layer.toLocalEmbed2Weight, &layer.toLocalEmbed2Bias, device);
 
     return addBroadcastRow(pass, x, localEmb, config.numMemoryTokens, device);
 }
 
-}
+} // namespace
 
 Tensor timestepEmbedding(ComputePass& pass,
                          const Weights& weights,
@@ -50,14 +53,24 @@ Tensor timestepEmbedding(ComputePass& pass,
 {
     auto& config = weights.config;
 
-    auto fourierTensor = expoFourierFeatures(
-        pass, timestep, config.timestepFeaturesDim, config.timestepMinFreq, config.timestepMaxFreq, device);
+    auto fourierTensor =
+        expoFourierFeatures(pass,
+                            timestep,
+                            config.timestepFeaturesDim,
+                            {config.timestepMinFreq, config.timestepMaxFreq},
+                            device);
 
-    auto h = linear(
-        pass, fourierTensor, weights.toTimestepEmbed0Weight, &weights.toTimestepEmbed0Bias, device);
+    auto h = linear(pass,
+                    fourierTensor,
+                    weights.toTimestepEmbed0Weight,
+                    &weights.toTimestepEmbed0Bias,
+                    device);
     h = applyActivation(pass, h, ActivationKind::SiLU, device);
-    h = linear(
-        pass, h, weights.toTimestepEmbed2Weight, &weights.toTimestepEmbed2Bias, device);
+    h = linear(pass,
+               h,
+               weights.toTimestepEmbed2Weight,
+               &weights.toTimestepEmbed2Bias,
+               device);
 
     return h;
 }
@@ -72,25 +85,42 @@ Tensor globalConditioning(ComputePass& pass,
 
     auto timestepEmbed = timestepEmbedding(pass, weights, timestep, device);
 
-    auto clamped = std::min(std::max(secondsTotal, config.secondsMinVal), config.secondsMaxVal);
+    auto clamped =
+        std::min(std::max(secondsTotal, config.secondsMinVal), config.secondsMaxVal);
     auto normalizedSeconds = clamped / config.secondsMaxVal;
 
-    auto secondsFourierTensor = expoFourierFeatures(
-        pass, normalizedSeconds, config.timestepFeaturesDim, config.timestepMinFreq, config.timestepMaxFreq, device);
+    auto secondsFourierTensor =
+        expoFourierFeatures(pass,
+                            normalizedSeconds,
+                            config.timestepFeaturesDim,
+                            {config.timestepMinFreq, config.timestepMaxFreq},
+                            device);
 
-    auto secondsRaw = linear(
-        pass, secondsFourierTensor, weights.secondsEmbedWeight, &weights.secondsEmbedBias, device);
+    auto secondsRaw = linear(pass,
+                             secondsFourierTensor,
+                             weights.secondsEmbedWeight,
+                             &weights.secondsEmbedBias,
+                             device);
 
-    auto globalEmbed = linear(pass, secondsRaw, weights.toGlobalEmbed0Weight, nullptr, device);
+    auto globalEmbed =
+        linear(pass, secondsRaw, weights.toGlobalEmbed0Weight, nullptr, device);
     globalEmbed = applyActivation(pass, globalEmbed, ActivationKind::SiLU, device);
-    globalEmbed = linear(pass, globalEmbed, weights.toGlobalEmbed2Weight, nullptr, device);
+    globalEmbed =
+        linear(pass, globalEmbed, weights.toGlobalEmbed2Weight, nullptr, device);
 
     globalEmbed = add(pass, globalEmbed, timestepEmbed, device);
 
-    auto base =
-        linear(pass, globalEmbed, weights.globalCondEmbedder0Weight, &weights.globalCondEmbedder0Bias, device);
+    auto base = linear(pass,
+                       globalEmbed,
+                       weights.globalCondEmbedder0Weight,
+                       &weights.globalCondEmbedder0Bias,
+                       device);
     base = applyActivation(pass, base, ActivationKind::SiLU, device);
-    base = linear(pass, base, weights.globalCondEmbedder2Weight, &weights.globalCondEmbedder2Bias, device);
+    base = linear(pass,
+                  base,
+                  weights.globalCondEmbedder2Weight,
+                  &weights.globalCondEmbedder2Bias,
+                  device);
 
     return base;
 }
@@ -98,11 +128,11 @@ Tensor globalConditioning(ComputePass& pass,
 namespace
 {
 Tensor selfAttentionOutput(ComputePass& pass,
-                          const DiTConfig& config,
-                          const LayerWeights& layer,
-                          const Tensor& xm,
-                          const Tensor& rotaryInvFreq,
-                          Device& device)
+                           const DiTConfig& config,
+                           const LayerWeights& layer,
+                           const Tensor& xm,
+                           const Tensor& rotaryInvFreq,
+                           Device& device)
 {
     auto embedDimC = config.embedDim;
     auto qkv = linear(pass, xm, layer.selfAttnQKVWeight, nullptr, device);
@@ -123,8 +153,10 @@ Tensor selfAttentionOutput(ComputePass& pass,
                              config.qkNormEpsilon,
                              device);
 
-    auto qr = applyRoPE(pass, qn, rotaryInvFreq, config.numHeads, config.headDim, device);
-    auto kr = applyRoPE(pass, kn, rotaryInvFreq, config.numHeads, config.headDim, device);
+    auto qr =
+        applyRoPE(pass, qn, rotaryInvFreq, config.numHeads, config.headDim, device);
+    auto kr =
+        applyRoPE(pass, kn, rotaryInvFreq, config.numHeads, config.headDim, device);
 
     auto mainAttn =
         attention(pass, qr, kr, v, config.numHeads, config.headDim, {}, device);
@@ -148,8 +180,10 @@ Tensor selfAttentionOutput(ComputePass& pass,
                                  config.qkNormEpsilon,
                                  device);
 
-    auto qDiffR = applyRoPE(pass, qDiffN, rotaryInvFreq, config.numHeads, config.headDim, device);
-    auto kDiffR = applyRoPE(pass, kDiffN, rotaryInvFreq, config.numHeads, config.headDim, device);
+    auto qDiffR = applyRoPE(
+        pass, qDiffN, rotaryInvFreq, config.numHeads, config.headDim, device);
+    auto kDiffR = applyRoPE(
+        pass, kDiffN, rotaryInvFreq, config.numHeads, config.headDim, device);
 
     auto diffAttn = attention(
         pass, qDiffR, kDiffR, v, config.numHeads, config.headDim, {}, device);
@@ -269,7 +303,7 @@ Tensor crossAttentionOutput(ComputePass& pass,
 
     return subtract(pass, mainCross, diffCross, device);
 }
-}
+} // namespace
 
 Tensor transformerBlock(ComputePass& pass,
                         const DiTConfig& config,
@@ -325,30 +359,38 @@ Tensor transformerBlock(ComputePass& pass,
     auto gateFf = modulationPart(5);
 
     auto xn = rmsNorm(pass, x, layer.preNormGamma, config.rmsNormEpsilon, device);
-    auto xm = adaLNModulate(pass, xn, scaleSelf, shiftSelf, device);
+    auto xm = adaLNModulate(pass, xn, {scaleSelf, shiftSelf}, device);
 
-    auto attnOut = selfAttentionOutput(pass, config, layer, xm, rotaryInvFreq, device);
+    auto attnOut =
+        selfAttentionOutput(pass, config, layer, xm, rotaryInvFreq, device);
     auto attnFlat = reshape(std::move(attnOut), {seqLen, embedDimC});
     auto attnProj = linear(pass, attnFlat, layer.selfAttnOutWeight, nullptr, device);
     auto gatedSelf = sigmoidGate(pass, attnProj, gateSelf, device);
 
     auto x1 = add(pass, x, gatedSelf, device);
 
-    auto xn2 = rmsNorm(pass, x1, layer.crossAttendNormGamma, config.rmsNormEpsilon, device);
+    auto xn2 =
+        rmsNorm(pass, x1, layer.crossAttendNormGamma, config.rmsNormEpsilon, device);
     auto crossOut = crossAttentionOutput(pass, config, layer, xn2, prompt, device);
     auto crossFlat = reshape(std::move(crossOut), {seqLen, embedDimC});
-    auto crossProj = linear(pass, crossFlat, layer.crossAttnOutWeight, nullptr, device);
+    auto crossProj =
+        linear(pass, crossFlat, layer.crossAttnOutWeight, nullptr, device);
 
     auto x2 = add(pass, x1, crossProj, device);
 
     auto x3 = applyLocalConditioning
-                ? withLocalConditioning(pass, config, layer, std::move(x2), device)
-                : std::move(x2);
+                  ? withLocalConditioning(pass, config, layer, std::move(x2), device)
+                  : std::move(x2);
 
     auto xn3 = rmsNorm(pass, x3, layer.ffNormGamma, config.rmsNormEpsilon, device);
-    auto xm3 = adaLNModulate(pass, xn3, scaleFf, shiftFf, device);
-    auto ffOut =
-        swiGLU(pass, xm3, layer.ff0ProjWeight, layer.ff0ProjBias, layer.ff2Weight, layer.ff2Bias, device);
+    auto xm3 = adaLNModulate(pass, xn3, {scaleFf, shiftFf}, device);
+    auto ffOut = swiGLU(pass,
+                        xm3,
+                        layer.ff0ProjWeight,
+                        layer.ff0ProjBias,
+                        layer.ff2Weight,
+                        layer.ff2Bias,
+                        device);
     auto gatedFf = sigmoidGate(pass, ffOut, gateFf, device);
 
     return add(pass, x3, gatedFf, device);
@@ -405,7 +447,8 @@ Tensor forward(ComputePass& pass,
 
     auto seq = concatRows(pass, {weights.memoryTokens, x0}, device);
 
-    auto globalCondBase = globalConditioning(pass, weights, timestep, secondsTotal, device);
+    auto globalCondBase =
+        globalConditioning(pass, weights, timestep, secondsTotal, device);
 
     for (auto layer = std::size_t {0}; layer < weights.layers.size(); ++layer)
     {
@@ -421,9 +464,12 @@ Tensor forward(ComputePass& pass,
         afterBlock(pass, (int) layer, seq);
     }
 
-    auto latentOut = sliceRows(pass, seq, config.numMemoryTokens, latentLength, device);
-    auto projOut = linear(pass, latentOut, weights.projectOutWeight, nullptr, device);
-    auto post = linear(pass, projOut, weights.postprocessConvWeight, nullptr, device);
+    auto latentOut =
+        sliceRows(pass, seq, config.numMemoryTokens, latentLength, device);
+    auto projOut =
+        linear(pass, latentOut, weights.projectOutWeight, nullptr, device);
+    auto post =
+        linear(pass, projOut, weights.postprocessConvWeight, nullptr, device);
     post = add(pass, post, projOut, device);
 
     return post;
@@ -440,4 +486,4 @@ Tensor forward(ComputePass& pass,
     auto prompt = preparePrompt(pass, weights, crossAttnContext, device);
     return forward(pass, weights, latent, timestep, secondsTotal, prompt, device);
 }
-}
+} // namespace eacp::SA3DiT

@@ -86,13 +86,18 @@ ML::Tensor addBroadcastRow(GPU::ComputePass& pass,
                            int rowStart,
                            GPU::Device& device = GPU::Device::shared());
 
+struct ScaleAndShift
+{
+    GPU::BufferRange scale;
+    GPU::BufferRange shift;
+};
+
 // scale, shift and gate are ranges, so a tensor binds whole and a row of a
 // larger one - the adaLN modulation vector is six side by side - is read where
 // it lies rather than copied out first.
 ML::Tensor adaLNModulate(GPU::ComputePass& pass,
                          const ML::Tensor& input,
-                         const GPU::BufferRange& scale,
-                         const GPU::BufferRange& shift,
+                         const ScaleAndShift& modulation,
                          GPU::Device& device = GPU::Device::shared());
 
 ML::Tensor sigmoidGate(GPU::ComputePass& pass,
@@ -101,10 +106,15 @@ ML::Tensor sigmoidGate(GPU::ComputePass& pass,
                        GPU::Device& device = GPU::Device::shared());
 
 ML::Tensor squeezeTrailingUnitDim(ML::Tensor input);
+struct FrequencyRange
+{
+    float minFreq = 0.f;
+    float maxFreq = 0.f;
+};
+
 ML::Tensor expoFourierFeatures(GPU::ComputePass& pass,
                                float value,
                                int dim,
-                               float minFreq,
-                               float maxFreq,
+                               const FrequencyRange& frequencies,
                                GPU::Device& device = GPU::Device::shared());
-}
+} // namespace eacp::SA3DiT

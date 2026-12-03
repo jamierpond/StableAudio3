@@ -3,6 +3,7 @@
 #include <eacp/GPU/Frame/ComputePass.h>
 #include <eacp/ML/Kernels/Norm.h>
 #include <eacp/ML/Tensor/Tensor.h>
+#include <Codec/GpuOps.h>
 #include <Codec/HostMatrix.h>
 #include <Codec/TransformerResamplingBlock.h>
 #include <Codec/WNConv1d.h>
@@ -311,10 +312,10 @@ auto tApplyWNConv1dKernelOneActsAsPerTimestepLinear =
         .flatWeight = Tensor::fromHostF32(flat.data(), {2, 2}, device),
         .bias = Tensor::fromHostF32(
             std::vector<float> {0.5f, -0.5f}.data(), {2}, device),
-        .hasBias = true,
-        .inChannels = 2,
-        .outChannels = 2,
-        .kernelSize = 1,
+        .shape = {.inChannels = 2,
+                  .outChannels = 2,
+                  .kernelSize = 1,
+                  .hasBias = true},
     };
 
     auto input = HostMatrix {std::vector<float> {1.f, 2.f, 3.f, 4.f}, 2, 2};
@@ -350,10 +351,10 @@ auto tApplyWNConv1dKernelThreeSumsNeighbours =
     auto weights = WNConv1dWeights {
         .flatWeight = Tensor::fromHostF32(flat.data(), {1, 3}, device),
         .bias = Tensor::fromHostF32(std::vector<float> {0.f}.data(), {1}, device),
-        .hasBias = false,
-        .inChannels = 1,
-        .outChannels = 1,
-        .kernelSize = 3,
+        .shape = {.inChannels = 1,
+                  .outChannels = 1,
+                  .kernelSize = 3,
+                  .hasBias = false},
     };
 
     auto input = HostMatrix {std::vector<float> {1.f, 2.f, 3.f, 4.f}, 4, 1};

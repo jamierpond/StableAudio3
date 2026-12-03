@@ -45,11 +45,8 @@ Tensor uploadNoise(const NoiseSource& noiseSource,
 Tensor pingpongSampleWithModel(const ModelForward& model,
                                int latentRows,
                                int latentColumns,
-                               int steps,
-                               const NoiseSource& noiseSource,
-                               Device& device,
-                               const StepCallback& onStep,
-                               const StepProbe& probe)
+                               const SamplingSettings& settings,
+                               Device& device)
 {
 #if defined(_WIN32)
     // Medium's step temporaries exceed the normal 2 GiB idle cache. Reusing
@@ -59,15 +56,16 @@ Tensor pingpongSampleWithModel(const ModelForward& model,
     auto scratchBudget =
         BufferPool::of(device).keepUnusedUpTo(8ll * 1024 * 1024 * 1024);
 #endif
-    auto x = uploadNoise(noiseSource, latentRows, latentColumns, device);
+    auto x = uploadNoise(settings.noiseSource, latentRows, latentColumns, device);
 
-    for (auto i = 0; i < steps; ++i)
+    for (auto i = 0; i < settings.steps; ++i)
     {
-        auto tCurr = 1.f - (float) i / (float) steps;
-        auto tNext = 1.f - (float) (i + 1) / (float) steps;
+        auto tCurr = 1.f - (float) i / (float) settings.steps;
+        auto tNext = 1.f - (float) (i + 1) / (float) settings.steps;
 
-        auto noise = uploadNoise(noiseSource, latentRows, latentColumns, device);
-        probe.beforeStep(i, tCurr);
+        auto noise =
+            uploadNoise(settings.noiseSource, latentRows, latentColumns, device);
+        settings.probe.beforeStep(i, tCurr);
         auto commands = device.makeCommandBuffer();
 
         {
@@ -77,11 +75,11 @@ Tensor pingpongSampleWithModel(const ModelForward& model,
             auto denoised = scaleAndAdd(pass, x, 1.f, velocity, -tCurr, device);
 
             x = scaleAndAdd(pass, denoised, 1.f - tNext, noise, tNext, device);
-            probe.afterStep(pass, {denoised, x, i, tCurr, tNext});
+            settings.probe.afterStep(pass, {denoised, x, i, tCurr, tNext});
         }
 
         commands.commit();
-        onStep(i + 1, steps);
+        settings.onStep(i + 1, settings.steps);
     }
 
     return x;
@@ -91,11 +89,8 @@ Tensor pingpongSample(const SA3DiT::Weights& weights,
                       const Tensor& crossAttnContext,
                       int latentLength,
                       float secondsTotal,
-                      int steps,
-                      const NoiseSource& noiseSource,
-                      Device& device,
-                      const StepCallback& onStep,
-                      const StepProbe& probe)
+                      const SamplingSettings& settings,
+                      Device& device)
 {
     auto prompt = SA3DiT::preparePrompt(weights, crossAttnContext, device);
 
@@ -108,16 +103,10 @@ Tensor pingpongSample(const SA3DiT::Weights& weights,
                                secondsTotal,
                                prompt,
                                device,
-                               probe.afterBlock);
+                               settings.probe.afterBlock);
     };
 
-    return pingpongSampleWithModel(model,
-                                   latentLength,
-                                   SA3DiT::ioChannels,
-                                   steps,
-                                   noiseSource,
-                                   device,
-                                   onStep,
-                                   probe);
+    return pingpongSampleWithModel(
+        model, latentLength, SA3DiT::ioChannels, settings, device);
 }
 } // namespace eacp::SA3Sampler

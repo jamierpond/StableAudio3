@@ -50,16 +50,13 @@ private:
 
 Tensor sinGatedFeedForward(ComputePass& pass,
                            const Tensor& input,
-                           const Tensor& proj0Weight,
-                           const Tensor& proj0Bias,
-                           const Tensor& proj2Weight,
-                           const Tensor& proj2Bias,
+                           const CodecBlockWeights& weights,
                            Device& device)
 {
     auto rows = input.rows();
-    auto inner = proj0Weight.dim(0) / 2;
+    auto inner = weights.ff0Weight.dim(0) / 2;
 
-    auto hidden = linear(pass, input, proj0Weight, &proj0Bias, device);
+    auto hidden = linear(pass, input, weights.ff0Weight, &weights.ff0Bias, device);
     auto gated = Tensor::uninitializedF32({rows, inner}, device);
 
     auto& gateKernel = GPU::sharedKernel<SinGateKernel>(device);
@@ -67,11 +64,10 @@ Tensor sinGatedFeedForward(ComputePass& pass,
     gateKernel.output = gated;
     gateKernel.dispatch(pass, rows, inner);
 
-    return linear(pass, gated, proj2Weight, &proj2Bias, device);
+    return linear(pass, gated, weights.ff2Weight, &weights.ff2Bias, device);
 }
-} // namespace
 
-Tensor applyCodecTransformerBlock(ComputePass& pass,
+Tensor applyAttentionWithResidual(ComputePass& pass,
                                   const Tensor& input,
                                   const CodecBlockWeights& weights,
                                   const AttentionBand& band,
@@ -169,8 +165,14 @@ Tensor applyCodecTransformerBlock(ComputePass& pass,
 
     auto attnProjected =
         linear(pass, differentialFlat, weights.toOutWeight, nullptr, device);
-    auto afterAttention = add(pass, input, attnProjected, device);
+    return add(pass, input, attnProjected, device);
+}
 
+Tensor applyFeedForwardWithResidual(ComputePass& pass,
+                                    const Tensor& afterAttention,
+                                    const CodecBlockWeights& weights,
+                                    Device& device)
+{
     auto ffNormed = dynamicTanh(pass,
                                 afterAttention,
                                 weights.ffNorm.gamma,
@@ -178,13 +180,7 @@ Tensor applyCodecTransformerBlock(ComputePass& pass,
                                 weights.ffNorm.alpha,
                                 device);
     auto ffOutput = weights.useSinusoidalGate
-                        ? sinGatedFeedForward(pass,
-                                              ffNormed,
-                                              weights.ff0Weight,
-                                              weights.ff0Bias,
-                                              weights.ff2Weight,
-                                              weights.ff2Bias,
-                                              device)
+                        ? sinGatedFeedForward(pass, ffNormed, weights, device)
                         : swiGLU(pass,
                                  ffNormed,
                                  weights.ff0Weight,
@@ -194,6 +190,19 @@ Tensor applyCodecTransformerBlock(ComputePass& pass,
                                  device);
 
     return add(pass, afterAttention, ffOutput, device);
+}
+} // namespace
+
+Tensor applyCodecTransformerBlock(ComputePass& pass,
+                                  const Tensor& input,
+                                  const CodecBlockWeights& weights,
+                                  const AttentionBand& band,
+                                  Device& device)
+{
+    auto afterAttention =
+        applyAttentionWithResidual(pass, input, weights, band, device);
+
+    return applyFeedForwardWithResidual(pass, afterAttention, weights, device);
 }
 
 void forEachTransformerBlockShaderGraph(const GPU::ShaderGraphVisitor& visit)

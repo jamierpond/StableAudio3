@@ -20,7 +20,7 @@ Float sigmoidOf(const Float& x)
 }
 
 constexpr auto twoPi = 6.283185307179586f;
-}
+} // namespace
 
 AddBroadcastRowKernel::AddBroadcastRowKernel()
 {
@@ -62,9 +62,8 @@ void AdaLNModulateKernel::define()
     auto position = threadPosition();
     auto index = position.y * columnCount + position.x;
 
-    write(output,
-         index,
-         input[index] * (1.f + scale[position.x]) + shift[position.x]);
+    write(
+        output, index, input[index] * (1.f + scale[position.x]) + shift[position.x]);
 }
 
 SigmoidGateKernel::SigmoidGateKernel()
@@ -112,8 +111,7 @@ void ExpoFourierFeaturesKernel::define()
 Tensor expoFourierFeatures(ComputePass& pass,
                            float value,
                            int dim,
-                           float minFreq,
-                           float maxFreq,
+                           const FrequencyRange& frequencies,
                            Device& device)
 {
     auto result = Tensor::uninitializedF32({1, dim}, device);
@@ -121,8 +119,8 @@ Tensor expoFourierFeatures(ComputePass& pass,
     auto& kernel = GPU::sharedKernel<ExpoFourierFeaturesKernel>(device);
     kernel.output = result;
     kernel.value = value;
-    kernel.logMinFreq = std::log(minFreq);
-    kernel.logMaxFreq = std::log(maxFreq);
+    kernel.logMinFreq = std::log(frequencies.minFreq);
+    kernel.logMaxFreq = std::log(frequencies.maxFreq);
     kernel.dispatch(pass, dim / 2);
 
     return result;
@@ -148,16 +146,15 @@ Tensor addBroadcastRow(ComputePass& pass,
 
 Tensor adaLNModulate(ComputePass& pass,
                      const Tensor& input,
-                     const BufferRange& scale,
-                     const BufferRange& shift,
+                     const ScaleAndShift& modulation,
                      Device& device)
 {
     auto result = Tensor::uninitializedF32(input.shape(), device);
 
     auto& kernel = GPU::sharedKernel<AdaLNModulateKernel>(device);
     kernel.input = input;
-    kernel.scale = scale;
-    kernel.shift = shift;
+    kernel.scale = modulation.scale;
+    kernel.shift = modulation.shift;
     kernel.output = result;
     kernel.dispatch(pass, input.rows(), input.cols());
 
@@ -192,4 +189,4 @@ Tensor squeezeTrailingUnitDim(Tensor input)
 
     return input;
 }
-}
+} // namespace eacp::SA3DiT

@@ -12,9 +12,6 @@
 #include <NanoTest/NanoTest.h>
 #include <Tests/SkipWithoutCheckpoint.h>
 
-#include <algorithm>
-#include <cmath>
-#include <limits>
 #include <optional>
 #include <Checkpoints.h>
 
@@ -37,22 +34,6 @@ constexpr auto latentDim = 256;
 constexpr auto decoderRawFrames = 128;
 constexpr auto decoderRawChannels = 512;
 
-float maxAbsDifference(const std::vector<float>& a, const std::vector<float>& b)
-{
-    auto worst = 0.f;
-
-    for (auto i = std::size_t {}; i < a.size(); ++i)
-    {
-        auto difference = std::abs(a[i] - b[i]);
-
-        if (std::isnan(difference))
-            return std::numeric_limits<float>::infinity();
-
-        worst = std::max(worst, difference);
-    }
-
-    return worst;
-}
 } // namespace
 
 auto tEncoderResamplingBlockMatchesPython =
@@ -134,14 +115,14 @@ auto tDecoderResamplingBlockMatchesPython =
 
         projected = linear(pass,
                            bottleneckDecodedTensor,
-                           codec.decoderProjectionWeight,
-                           &codec.decoderProjectionBias,
+                           codec.decoder.decoderProjectionWeight,
+                           &codec.decoder.decoderProjectionBias,
                            device);
     }
     commands.commit();
 
-    auto blockOutput = std::optional<Tensor> {
-        applyTransformerResamplingBlock(*projected, codec.decoderBlock, device)};
+    auto blockOutput = std::optional<Tensor> {applyTransformerResamplingBlock(
+        *projected, codec.decoder.decoderBlock, device)};
 
     check(blockOutput->rows() == decoderRawFrames);
     check(blockOutput->cols() == decoderRawChannels);

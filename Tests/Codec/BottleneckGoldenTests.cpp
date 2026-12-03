@@ -10,9 +10,6 @@
 #include <NanoTest/NanoTest.h>
 #include <Tests/SkipWithoutCheckpoint.h>
 
-#include <algorithm>
-#include <cmath>
-#include <limits>
 #include <optional>
 #include <Checkpoints.h>
 
@@ -27,23 +24,6 @@ namespace
 {
 constexpr auto latentFrames = 8;
 constexpr auto latentDim = 256;
-
-float maxAbsDifference(const std::vector<float>& a, const std::vector<float>& b)
-{
-    auto worst = 0.f;
-
-    for (auto i = std::size_t {}; i < a.size(); ++i)
-    {
-        auto difference = std::abs(a[i] - b[i]);
-
-        if (std::isnan(difference))
-            return std::numeric_limits<float>::infinity();
-
-        worst = std::max(worst, difference);
-    }
-
-    return worst;
-}
 
 Tensor runBottleneck(Device& device,
                      const std::vector<float>& input,
@@ -91,7 +71,8 @@ auto tSoftNormBottleneckEncodeMatchesPython =
 
     auto encoderProjected =
         loadGoldenFloats("encoder_projected", latentFrames * latentDim);
-    auto latent = runBottleneck(device, encoderProjected, codec.bottleneck, true);
+    auto latent =
+        runBottleneck(device, encoderProjected, codec.decoder.bottleneck, true);
 
     auto expected = loadGoldenFloats("latent", latentFrames * latentDim);
 
@@ -121,7 +102,8 @@ auto tSoftNormBottleneckDecodeMatchesPython =
         *file, CodecConfig::sameS(), "pretransform.model", device);
 
     auto latentGolden = loadGoldenFloats("latent", latentFrames * latentDim);
-    auto decoded = runBottleneck(device, latentGolden, codec.bottleneck, false);
+    auto decoded =
+        runBottleneck(device, latentGolden, codec.decoder.bottleneck, false);
 
     auto expected = loadGoldenFloats("bottleneck_decoded", latentFrames * latentDim);
 

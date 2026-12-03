@@ -17,7 +17,6 @@
 
 #include <NanoTest/NanoTest.h>
 
-#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -41,23 +40,6 @@ constexpr auto latentFrames = 8;
 constexpr auto latentDim = 256;
 constexpr auto decoderRawFrames = 128;
 constexpr auto decoderRawChannels = 512;
-
-float maxAbsDifference(const std::vector<float>& a, const std::vector<float>& b)
-{
-    auto worst = 0.f;
-
-    for (auto i = std::size_t {}; i < a.size(); ++i)
-    {
-        auto difference = std::abs(a[i] - b[i]);
-
-        if (std::isnan(difference))
-            return std::numeric_limits<float>::infinity();
-
-        worst = std::max(worst, difference);
-    }
-
-    return worst;
-}
 
 float snrDb(const std::vector<float>& reference, const std::vector<float>& actual)
 {
@@ -162,14 +144,14 @@ auto tSameLDecoderResamplingBlockMatchesPython =
 
         projected = linear(pass,
                            bottleneckDecodedTensor,
-                           codec->decoderProjectionWeight,
-                           &codec->decoderProjectionBias,
+                           codec->decoder.decoderProjectionWeight,
+                           &codec->decoder.decoderProjectionBias,
                            device);
     }
     commands.commit();
 
-    auto blockOutput = std::optional<Tensor> {
-        applyTransformerResamplingBlock(*projected, codec->decoderBlock, device)};
+    auto blockOutput = std::optional<Tensor> {applyTransformerResamplingBlock(
+        *projected, codec->decoder.decoderBlock, device)};
 
     check(blockOutput->rows() == decoderRawFrames);
     check(blockOutput->cols() == decoderRawChannels);
@@ -208,7 +190,7 @@ auto tSameLBottleneckEncodeMatchesPython =
     {
         auto pass = commands.beginCompute();
         encoded = softNormBottleneckEncode(
-            pass, projectedTensor, codec->bottleneck, device);
+            pass, projectedTensor, codec->decoder.bottleneck, device);
     }
     commands.commit();
 
@@ -245,19 +227,19 @@ auto tSameLDecoderFoldAndLayer0Debug =
 
         auto projected = linear(pass,
                                 bottleneckDecodedTensor,
-                                codec->decoderProjectionWeight,
-                                &codec->decoderProjectionBias,
+                                codec->decoder.decoderProjectionWeight,
+                                &codec->decoder.decoderProjectionBias,
                                 device);
 
         folded = foldWithNewTokens(
-            pass, projected, 1, 16, codec->decoderBlock.newTokens, device);
+            pass, projected, 1, 16, codec->decoder.decoderBlock.newTokens, device);
 
-        auto radius = codec->decoderBlock.slidingWindowRadiusChunks
-                      * (codec->decoderBlock.stride + 1);
+        auto radius = codec->decoder.decoderBlock.slidingWindowRadiusChunks
+                      * (codec->decoder.decoderBlock.stride + 1);
         auto band = AttentionBand {radius, radius, folded->rows()};
 
         afterLayer0 = applyCodecTransformerBlock(
-            pass, *folded, codec->decoderBlock.layers[0], band, device);
+            pass, *folded, codec->decoder.decoderBlock.layers[0], band, device);
     }
     commands.commit();
 
@@ -310,20 +292,20 @@ auto tSameLRoundTripInPatchedDomainMatchesPython =
                                 codec->encoderProjectionWeight,
                                 &codec->encoderProjectionBias,
                                 device);
-        auto latent =
-            softNormBottleneckEncode(pass, projected, codec->bottleneck, device);
-        auto denormalized =
-            softNormBottleneckDecode(pass, latent, codec->bottleneck, device);
+        auto latent = softNormBottleneckEncode(
+            pass, projected, codec->decoder.bottleneck, device);
+        auto denormalized = softNormBottleneckDecode(
+            pass, latent, codec->decoder.bottleneck, device);
         decoderProjected = linear(pass,
                                   denormalized,
-                                  codec->decoderProjectionWeight,
-                                  &codec->decoderProjectionBias,
+                                  codec->decoder.decoderProjectionWeight,
+                                  &codec->decoder.decoderProjectionBias,
                                   device);
     }
     commands.commit();
 
     auto output = std::optional<Tensor> {applyTransformerResamplingBlock(
-        *decoderProjected, codec->decoderBlock, device)};
+        *decoderProjected, codec->decoder.decoderBlock, device)};
 
     check(output->rows() == decoderRawFrames);
     check(output->cols() == decoderRawChannels);

@@ -128,41 +128,53 @@ inline std::vector<std::string> splitLines(const std::string& text)
     return lines;
 }
 
-// A unified-diff hunk around the first run of lines the two disagree on: the
-// run ends where the two tails agree again, each side is cut at eight lines,
-// and three lines of context stand either side of it.
-inline std::string firstDifference(const std::string& path,
-                                   const std::string& expected,
-                                   const std::string& actual)
+struct DifferingLineRange
 {
-    constexpr auto context = size_t {3};
-    constexpr auto shown = size_t {8};
+    size_t first = 0;
+    size_t endBefore = 0;
+    size_t endAfter = 0;
+};
 
-    const auto before = splitLines(expected);
-    const auto after = splitLines(actual);
-
+inline DifferingLineRange
+    findDifferingLineRange(const std::vector<std::string>& before,
+                           const std::vector<std::string>& after)
+{
+    const auto commonLength = std::min(before.size(), after.size());
     auto first = size_t {0};
 
-    while (first < before.size() && first < after.size()
-           && before[first] == after[first])
+    while (first < commonLength && before[first] == after[first])
         ++first;
 
     auto endBefore = before.size();
     auto endAfter = after.size();
 
-    while (endBefore > first && endAfter > first
+    while (std::min(endBefore, endAfter) > first
            && before[endBefore - 1] == after[endAfter - 1])
     {
         --endBefore;
         --endAfter;
     }
 
+    return {first, endBefore, endAfter};
+}
+
+inline std::string formatDifferenceHunk(const std::string& path,
+                                        const std::vector<std::string>& before,
+                                        const std::vector<std::string>& after,
+                                        const DifferingLineRange& range)
+{
+    constexpr auto context = size_t {3};
+    constexpr auto shown = size_t {8};
+
+    const auto [first, endBefore, endAfter] = range;
+
     const auto start = first > context ? first - context : 0;
     const auto removed = std::min(endBefore - first, shown);
     const auto added = std::min(endAfter - first, shown);
-    const auto trailing = removed == endBefore - first && added == endAfter - first
-                              ? std::min(before.size() - endBefore, context)
-                              : 0;
+    const auto isWholeRunShown =
+        removed == endBefore - first && added == endAfter - first;
+    const auto trailing =
+        isWholeRunShown ? std::min(before.size() - endBefore, context) : 0;
 
     auto hunk = std::ostringstream {};
     hunk << "--- " << path << "\n+++ " << path << " (emitted)\n"
@@ -183,6 +195,20 @@ inline std::string firstDifference(const std::string& path,
 
     hunk << "(EACP_UPDATE_GOLDENS=1 rewrites the golden)";
     return hunk.str();
+}
+
+// A unified-diff hunk around the first run of lines the two disagree on: the
+// run ends where the two tails agree again, each side is cut at eight lines,
+// and three lines of context stand either side of it.
+inline std::string firstDifference(const std::string& path,
+                                   const std::string& expected,
+                                   const std::string& actual)
+{
+    const auto before = splitLines(expected);
+    const auto after = splitLines(actual);
+
+    return formatDifferenceHunk(
+        path, before, after, findDifferingLineRange(before, after));
 }
 
 inline std::string fileName(const Entry& entry, const Dialect& dialect)

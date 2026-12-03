@@ -28,7 +28,9 @@ constexpr auto attentionScale = 0.125f;
 constexpr auto attentionSoftcap = 50.f;
 constexpr auto maskedScore = -1.0e9f;
 
-Tensor loadGammaPlusOne(const SafetensorsFile& file, const std::string& name, Device& device)
+Tensor loadGammaPlusOne(const SafetensorsFile& file,
+                        const std::string& name,
+                        Device& device)
 {
     auto entry = file.find(name);
     auto values = file.readF32(name);
@@ -52,9 +54,9 @@ Tensor buildInvFreq(int headDimension, float theta, Device& device)
 }
 
 Tensor gatherEmbeddings(const SafetensorsFile& file,
-                       const std::vector<int>& tokenIds,
-                       int hiddenSize,
-                       Device& device)
+                        const std::vector<int>& tokenIds,
+                        int hiddenSize,
+                        Device& device)
 {
     constexpr auto embedName = "model.encoder.embed_tokens.weight";
     auto entry = file.find(embedName);
@@ -67,8 +69,8 @@ Tensor gatherEmbeddings(const SafetensorsFile& file,
     for (auto i = std::size_t {0}; i < tokenIds.size(); ++i)
     {
         auto rowBytes = raw
-                      + (std::size_t) tokenIds[i] * (std::size_t) hiddenSize
-                          * (std::size_t) elementBytes;
+                        + (std::size_t) tokenIds[i] * (std::size_t) hiddenSize
+                              * (std::size_t) elementBytes;
         auto rowOut = values.data() + i * (std::size_t) hiddenSize;
 
         if (entry->dtype == SafetensorsDType::F32)
@@ -82,8 +84,9 @@ Tensor gatherEmbeddings(const SafetensorsFile& file,
             auto bits = std::uint16_t {};
             std::memcpy(&bits, rowBytes + d * 2, sizeof(bits));
 
-            rowOut[d] = entry->dtype == SafetensorsDType::BF16 ? bfloat16ToFloat(bits)
-                                                               : halfToFloat(bits);
+            rowOut[d] = entry->dtype == SafetensorsDType::BF16
+                            ? bfloat16ToFloat(bits)
+                            : halfToFloat(bits);
         }
     }
 
@@ -92,7 +95,8 @@ Tensor gatherEmbeddings(const SafetensorsFile& file,
     for (auto& value: values)
         value *= normalizer;
 
-    return Tensor::fromHostF32(values.data(), {(int) tokenIds.size(), hiddenSize}, device);
+    return Tensor::fromHostF32(
+        values.data(), {(int) tokenIds.size(), hiddenSize}, device);
 }
 
 Tensor buildPaddingMask(int rows, int cols, int validLength, Device& device)
@@ -101,16 +105,17 @@ Tensor buildPaddingMask(int rows, int cols, int validLength, Device& device)
 
     for (auto row = 0; row < rows; ++row)
         for (auto col = validLength; col < cols; ++col)
-            values[(std::size_t) row * (std::size_t) cols + (std::size_t) col] = maskedScore;
+            values[(std::size_t) row * (std::size_t) cols + (std::size_t) col] =
+                maskedScore;
 
     return Tensor::fromHostF32(values.data(), {rows, cols}, device);
 }
-}
+} // namespace
 
 T5GemmaEncoder::T5GemmaEncoder(SafetensorsFile fileToUse,
-                              std::vector<Layer> layersToUse,
-                              Tensor finalNormGammaToUse,
-                              Tensor invFreqToUse)
+                               std::vector<Layer> layersToUse,
+                               Tensor finalNormGammaToUse,
+                               Tensor invFreqToUse)
     : file(std::move(fileToUse))
     , layers(std::move(layersToUse))
     , finalNormGamma(std::move(finalNormGammaToUse))
@@ -118,8 +123,8 @@ T5GemmaEncoder::T5GemmaEncoder(SafetensorsFile fileToUse,
 {
 }
 
-std::optional<T5GemmaEncoder> T5GemmaEncoder::load(const std::string& safetensorsPath,
-                                                   Device& device)
+std::optional<T5GemmaEncoder>
+    T5GemmaEncoder::load(const std::string& safetensorsPath, Device& device)
 {
     auto file = SafetensorsFile::open(FilePath {safetensorsPath});
 
@@ -154,25 +159,29 @@ std::optional<T5GemmaEncoder> T5GemmaEncoder::load(const std::string& safetensor
         layers.push_back(std::move(layer));
     }
 
-    auto finalNormGamma = loadGammaPlusOne(*file, "model.encoder.norm.weight", device);
+    auto finalNormGamma =
+        loadGammaPlusOne(*file, "model.encoder.norm.weight", device);
     auto invFreq = buildInvFreq(headDim, ropeTheta, device);
 
-    return T5GemmaEncoder {
-        std::move(*file), std::move(layers), std::move(finalNormGamma), std::move(invFreq)};
+    return T5GemmaEncoder {std::move(*file),
+                           std::move(layers),
+                           std::move(finalNormGamma),
+                           std::move(invFreq)};
 }
 
 Tensor T5GemmaEncoder::runLayers(ComputePass& pass,
-                                Tensor hidden,
-                                const Tensor& mask,
-                                int layerCount,
-                                Device& device) const
+                                 Tensor hidden,
+                                 const Tensor& mask,
+                                 int layerCount,
+                                 Device& device) const
 {
     for (auto i = 0; i < layerCount; ++i)
     {
         const auto& layer = layers[(std::size_t) i];
         auto rows = hidden.rows();
 
-        auto normed1 = rmsNorm(pass, hidden, layer.preSelfAttnNormGamma, rmsEpsilon, device);
+        auto normed1 =
+            rmsNorm(pass, hidden, layer.preSelfAttnNormGamma, rmsEpsilon, device);
 
         auto q = linear(pass, normed1, layer.qWeight, nullptr, device);
         auto k = linear(pass, normed1, layer.kWeight, nullptr, device);
@@ -186,16 +195,16 @@ Tensor T5GemmaEncoder::runLayers(ComputePass& pass,
                                           kRope,
                                           v,
                                           mask,
-                                          numHeads,
-                                          headDim,
-                                          attentionScale,
-                                          attentionSoftcap,
+                                          {.heads = numHeads,
+                                           .headDim = headDim,
+                                           .scale = attentionScale,
+                                           .softcap = attentionSoftcap},
                                           device);
 
         auto attnFlat = reshape(std::move(attnOut), {rows, hiddenSize});
         auto attnProjected = linear(pass, attnFlat, layer.oWeight, nullptr, device);
-        auto attnNormed =
-            rmsNorm(pass, attnProjected, layer.postSelfAttnNormGamma, rmsEpsilon, device);
+        auto attnNormed = rmsNorm(
+            pass, attnProjected, layer.postSelfAttnNormGamma, rmsEpsilon, device);
 
         hidden = add(pass, hidden, attnNormed, device);
 
@@ -203,12 +212,13 @@ Tensor T5GemmaEncoder::runLayers(ComputePass& pass,
             rmsNorm(pass, hidden, layer.preFeedforwardNormGamma, rmsEpsilon, device);
 
         auto gate = linear(pass, normed2, layer.gateWeight, nullptr, device);
-        auto gateActivated = applyActivation(pass, gate, ActivationKind::GeluTanh, device);
+        auto gateActivated =
+            applyActivation(pass, gate, ActivationKind::GeluTanh, device);
         auto up = linear(pass, normed2, layer.upWeight, nullptr, device);
         auto gated = multiply(pass, gateActivated, up, device);
         auto mlpOut = linear(pass, gated, layer.downWeight, nullptr, device);
-        auto mlpNormed =
-            rmsNorm(pass, mlpOut, layer.postFeedforwardNormGamma, rmsEpsilon, device);
+        auto mlpNormed = rmsNorm(
+            pass, mlpOut, layer.postFeedforwardNormGamma, rmsEpsilon, device);
 
         hidden = add(pass, hidden, mlpNormed, device);
     }
@@ -217,25 +227,26 @@ Tensor T5GemmaEncoder::runLayers(ComputePass& pass,
 }
 
 Tensor T5GemmaEncoder::encodeTokensThroughLayer(ComputePass& pass,
-                                               const std::vector<int>& tokenIds,
-                                               int validLength,
-                                               int layerCount,
-                                               Device& device) const
+                                                const std::vector<int>& tokenIds,
+                                                int validLength,
+                                                int layerCount,
+                                                Device& device) const
 {
     auto hidden = gatherEmbeddings(file, tokenIds, hiddenSize, device);
-    auto mask =
-        buildPaddingMask((int) tokenIds.size(), (int) tokenIds.size(), validLength, device);
+    auto mask = buildPaddingMask(
+        (int) tokenIds.size(), (int) tokenIds.size(), validLength, device);
 
     return runLayers(pass, std::move(hidden), mask, layerCount, device);
 }
 
 Tensor T5GemmaEncoder::encodeTokens(ComputePass& pass,
-                                   const std::vector<int>& tokenIds,
-                                   int validLength,
-                                   Device& device) const
+                                    const std::vector<int>& tokenIds,
+                                    int validLength,
+                                    Device& device) const
 {
-    auto hidden = encodeTokensThroughLayer(pass, tokenIds, validLength, numLayers, device);
+    auto hidden =
+        encodeTokensThroughLayer(pass, tokenIds, validLength, numLayers, device);
 
     return rmsNorm(pass, hidden, finalNormGamma, rmsEpsilon, device);
 }
-}
+} // namespace eacp::SA3TextEncoder

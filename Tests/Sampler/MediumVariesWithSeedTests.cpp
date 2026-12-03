@@ -82,8 +82,7 @@ auto tMediumVariesWithSeed = test("SA3Sampler/mediumFullLoopVariesWithSeed") = [
                               contextTensor,
                               latentLength,
                               8.f,
-                              8,
-                              randomNoiseSource(seed),
+                              {.steps = 8, .noiseSource = randomNoiseSource(seed)},
                               device)
             .toHostF32();
     };

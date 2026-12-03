@@ -405,7 +405,7 @@ def windows_power_source():
     return "Battery" if status.ACLineStatus == 0 else "unknown"
 
 
-def main():
+def build_argument_parser():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--side", choices=["eacp", "pytorch", "both"], default="both")
     parser.add_argument("--model", choices=["small", "medium"], default="small")
@@ -427,9 +427,10 @@ def main():
                              "(its default on a GPU is fp16)")
     parser.add_argument("--allow-battery", action="store_true",
                         help="run even on battery power (Low Power Mode caps the GPU clock)")
-    args = parser.parse_args()
+    return parser
 
-    power = power_source()
+
+def check_arguments(parser, args, power):
     if power != "AC" and not args.allow_battery:
         parser.error(f"on {power}: Low Power Mode caps the GPU clock and halves every "
                      "number; plug in, or pass --allow-battery")
@@ -438,6 +439,22 @@ def main():
         print("note: the eacp binary always samples 8 steps", file=sys.stderr)
     if args.side != "eacp" and args.pytorch_repo is None:
         parser.error("--pytorch-repo (or SA3_PYTORCH_REPO) is required for PyTorch")
+
+
+def write_and_print_results(results, path):
+    path.write_text(json.dumps(results, indent=2))
+    print(json.dumps({k: ({kk: vv for kk, vv in v.items() if kk != "stdout"}
+                          if isinstance(v, dict) else v)
+                      for k, v in results.items() if k != "config"}, indent=2))
+    print(f"Raw results in {path}")
+
+
+def main():
+    parser = build_argument_parser()
+    args = parser.parse_args()
+
+    power = power_source()
+    check_arguments(parser, args, power)
     args.label = args.label or f"{args.model}_{int(args.seconds)}s"
     OUTPUT_DIR.mkdir(exist_ok=True)
 
@@ -450,12 +467,7 @@ def main():
         print(f"=== PyTorch {args.device} ({args.model}) ===", flush=True)
         results[f"pytorch_{args.device}"] = run_pytorch(args)
 
-    path = OUTPUT_DIR / f"{args.label}.json"
-    path.write_text(json.dumps(results, indent=2))
-    print(json.dumps({k: ({kk: vv for kk, vv in v.items() if kk != "stdout"}
-                          if isinstance(v, dict) else v)
-                      for k, v in results.items() if k != "config"}, indent=2))
-    print(f"Raw results in {path}")
+    write_and_print_results(results, OUTPUT_DIR / f"{args.label}.json")
 
 
 if __name__ == "__main__":

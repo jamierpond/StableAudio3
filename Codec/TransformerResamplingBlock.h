@@ -27,19 +27,6 @@ struct ResamplingBlockWeights
     std::vector<CodecBlockWeights> layers;
 };
 
-ML::Tensor foldWithNewTokens(GPU::ComputePass& pass,
-                             const ML::Tensor& input,
-                             int inputSegSize,
-                             int outputSegSize,
-                             const ML::Tensor& newTokens,
-                             GPU::Device& device = GPU::Device::shared());
-
-ML::Tensor unfoldLastSegment(GPU::ComputePass& pass,
-                             const ML::Tensor& input,
-                             int subChunkSize,
-                             int outputSegSize,
-                             GPU::Device& device = GPU::Device::shared());
-
 // The chunked stack attends within whole chunks and has no answer for a
 // partial one: the reference folds the rows with einops, which refuses a
 // length that is not a multiple, and pads upstream so it always is. This is

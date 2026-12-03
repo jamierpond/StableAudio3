@@ -8,10 +8,8 @@
 #include <NanoTest/NanoTest.h>
 #include <Tests/SkipWithoutCheckpoint.h>
 
-#include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <limits>
 #include <Checkpoints.h>
 
 using namespace nano;
@@ -26,23 +24,6 @@ namespace
 constexpr auto sampleCount = 32768;
 constexpr auto latentFrames = 8;
 constexpr auto latentDim = 256;
-
-float maxAbsDifference(const std::vector<float>& a, const std::vector<float>& b)
-{
-    auto worst = 0.f;
-
-    for (auto i = std::size_t {}; i < a.size(); ++i)
-    {
-        auto difference = std::abs(a[i] - b[i]);
-
-        if (std::isnan(difference))
-            return std::numeric_limits<float>::infinity();
-
-        worst = std::max(worst, difference);
-    }
-
-    return worst;
-}
 
 float signalToNoiseRatioDb(const std::vector<float>& reference,
                            const std::vector<float>& candidate)

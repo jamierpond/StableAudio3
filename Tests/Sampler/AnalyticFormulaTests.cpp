@@ -58,8 +58,12 @@ auto tPingpongMatchesHandDerivedRecurrence =
 
     constexpr auto steps = 3;
 
-    auto result = pingpongSampleWithModel(
-        model, 1, latentColumns, steps, constantNoise, device);
+    auto result =
+        pingpongSampleWithModel(model,
+                                1,
+                                latentColumns,
+                                {.steps = steps, .noiseSource = constantNoise},
+                                device);
 
     auto actual = result.toHostF32();
     auto expected =
@@ -87,8 +91,11 @@ auto tPingpongLastStepEqualsDenoisedWithZeroTail =
     auto zeroVelocityModel = [&](ComputePass& pass, const Tensor& x, float)
     { return scaleAndAdd(pass, x, 0.f, x, 0.f, device); };
 
-    auto result = pingpongSampleWithModel(
-        zeroVelocityModel, 1, latentColumns, 1, constantNoise, device);
+    auto result = pingpongSampleWithModel(zeroVelocityModel,
+                                          1,
+                                          latentColumns,
+                                          {.steps = 1, .noiseSource = constantNoise},
+                                          device);
 
     auto actual = result.toHostF32();
 

@@ -56,27 +56,25 @@ ML::Tensor gemmaSelfAttention(ComputePass& pass,
                               const Tensor& key,
                               const Tensor& value,
                               const Tensor& additiveMask,
-                              int heads,
-                              int headDim,
-                              float scale,
-                              float softcap,
+                              const GemmaAttentionSettings& settings,
                               Device& device)
 {
     auto rows = query.rows();
     auto cols = key.rows();
 
-    auto scores = Tensor::uninitializedF32({rows, heads, cols}, device);
+    auto scores = Tensor::uninitializedF32({rows, settings.heads, cols}, device);
 
     auto& scoresKernel = GPU::sharedKernel<GemmaAttentionScoresKernel>(device);
     scoresKernel.query = query;
     scoresKernel.key = key;
     scoresKernel.additiveMask = additiveMask;
     scoresKernel.scores = scores;
-    scoresKernel.headDimension = (std::uint32_t) headDim;
-    scoresKernel.scale = scale;
-    scoresKernel.softcap = softcap;
-    scoresKernel.dispatch(pass, rows, heads, cols);
+    scoresKernel.headDimension = (std::uint32_t) settings.headDim;
+    scoresKernel.scale = settings.scale;
+    scoresKernel.softcap = settings.softcap;
+    scoresKernel.dispatch(pass, rows, settings.heads, cols);
 
-    return attendWithScores(pass, scores, value, heads, headDim, device);
+    return attendWithScores(
+        pass, scores, value, settings.heads, settings.headDim, device);
 }
 } // namespace eacp::SA3TextEncoder

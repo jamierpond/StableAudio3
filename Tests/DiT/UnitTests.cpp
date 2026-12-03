@@ -41,7 +41,7 @@ auto tExpoFourierFeaturesConstantFrequency =
 
     {
         auto pass = commands.beginCompute();
-        features = expoFourierFeatures(pass, 0.25f, 2, 1.0f, 1.0f, device);
+        features = expoFourierFeatures(pass, 0.25f, 2, {1.0f, 1.0f}, device);
     }
 
     commands.commit();
@@ -62,7 +62,7 @@ auto tExpoFourierFeaturesZeroValue =
 
     {
         auto pass = commands.beginCompute();
-        features = expoFourierFeatures(pass, 0.f, 4, 0.5f, 10000.f, device);
+        features = expoFourierFeatures(pass, 0.f, 4, {0.5f, 10000.f}, device);
     }
 
     commands.commit();
@@ -89,7 +89,7 @@ auto tAdaLNModulate = test("SA3DiT/adaLNModulateMatchesReference") = []
 
     {
         auto pass = commands.beginCompute();
-        result = adaLNModulate(pass, x, scale, shift, device);
+        result = adaLNModulate(pass, x, {scale, shift}, device);
     }
 
     commands.commit();

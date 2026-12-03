@@ -42,25 +42,25 @@ using ModelForward =
 
 NoiseSource randomNoiseSource(std::uint64_t seed);
 
-ML::Tensor pingpongSampleWithModel(
-    const ModelForward& model,
-    int latentRows,
-    int latentColumns,
-    int steps,
-    const NoiseSource& noiseSource,
-    GPU::Device& device = GPU::Device::shared(),
-    const StepCallback& onStep = [](int, int) {},
-    const StepProbe& probe = {});
+struct SamplingSettings
+{
+    int steps = 0;
+    NoiseSource noiseSource;
+    StepCallback onStep = [](int, int) {};
+    StepProbe probe;
+};
 
-ML::Tensor pingpongSample(
-    const SA3DiT::Weights& weights,
-    const ML::Tensor& crossAttnContext,
-    int latentLength,
-    float secondsTotal,
-    int steps,
-    const NoiseSource& noiseSource,
-    GPU::Device& device = GPU::Device::shared(),
-    const StepCallback& onStep = [](int, int) {},
-    const StepProbe& probe = {});
+ML::Tensor pingpongSampleWithModel(const ModelForward& model,
+                                   int latentRows,
+                                   int latentColumns,
+                                   const SamplingSettings& settings,
+                                   GPU::Device& device = GPU::Device::shared());
+
+ML::Tensor pingpongSample(const SA3DiT::Weights& weights,
+                          const ML::Tensor& crossAttnContext,
+                          int latentLength,
+                          float secondsTotal,
+                          const SamplingSettings& settings,
+                          GPU::Device& device = GPU::Device::shared());
 
 } // namespace eacp::SA3Sampler

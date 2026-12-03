@@ -137,16 +137,16 @@ SA3Codec::StereoWaveform
 
     start = Clock::now();
 
-    auto latent =
-        SA3Sampler::pingpongSample(*weights,
-                                   promptEncoding->embeddings,
-                                   latentLength,
-                                   request.secondsTotal(),
-                                   request.samplerSteps,
-                                   SA3Sampler::randomNoiseSource(request.seed),
-                                   device,
-                                   request.onStep,
-                                   request.probe);
+    auto latent = SA3Sampler::pingpongSample(
+        *weights,
+        promptEncoding->embeddings,
+        latentLength,
+        request.secondsTotal(),
+        {.steps = request.samplerSteps,
+         .noiseSource = SA3Sampler::randomNoiseSource(request.seed),
+         .onStep = request.onStep,
+         .probe = request.probe},
+        device);
 
     std::printf("Sampling took %.2fs\n", secondsSince(start));
 

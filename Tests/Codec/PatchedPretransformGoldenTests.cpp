@@ -4,9 +4,6 @@
 
 #include <NanoTest/NanoTest.h>
 
-#include <cmath>
-#include <limits>
-
 using namespace nano;
 using namespace eacp::SA3Codec;
 using namespace eacp::SA3Codec::Test;
@@ -17,22 +14,6 @@ constexpr auto sampleCount = 32768;
 constexpr auto patchedFrames = 128;
 constexpr auto patchedChannels = 512;
 
-float maxAbsDifference(const std::vector<float>& a, const std::vector<float>& b)
-{
-    auto worst = 0.f;
-
-    for (auto i = std::size_t {}; i < a.size(); ++i)
-    {
-        auto difference = std::abs(a[i] - b[i]);
-
-        if (std::isnan(difference))
-            return std::numeric_limits<float>::infinity();
-
-        worst = std::max(worst, difference);
-    }
-
-    return worst;
-}
 } // namespace
 
 auto tPatchedPretransformEncodeMatchesPython =

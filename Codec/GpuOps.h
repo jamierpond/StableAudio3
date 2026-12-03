@@ -9,18 +9,18 @@
 
 namespace eacp::SA3Codec
 {
-ML::Tensor foldWithNewTokensGpu(GPU::ComputePass& pass,
-                                const ML::Tensor& input,
-                                int inputSegSize,
-                                int outputSegSize,
-                                const ML::Tensor& newTokens,
-                                GPU::Device& device = GPU::Device::shared());
+ML::Tensor foldWithNewTokens(GPU::ComputePass& pass,
+                             const ML::Tensor& input,
+                             int inputSegSize,
+                             int outputSegSize,
+                             const ML::Tensor& newTokens,
+                             GPU::Device& device = GPU::Device::shared());
 
-ML::Tensor unfoldLastSegmentGpu(GPU::ComputePass& pass,
-                                const ML::Tensor& input,
-                                int subChunkSize,
-                                int outputSegSize,
-                                GPU::Device& device = GPU::Device::shared());
+ML::Tensor unfoldLastSegment(GPU::ComputePass& pass,
+                             const ML::Tensor& input,
+                             int subChunkSize,
+                             int outputSegSize,
+                             GPU::Device& device = GPU::Device::shared());
 
 ML::Tensor conv1dUnfoldGpu(GPU::ComputePass& pass,
                            const ML::Tensor& input,

@@ -70,7 +70,25 @@ std::string mergeKey(const std::string& left, const std::string& right)
 {
     return left + '\x1f' + right;
 }
+
+std::unordered_map<std::string, int> readMergeRanks(const ML::Json::Value& merges)
+{
+    auto mergeRank = std::unordered_map<std::string, int> {};
+    auto rank = 0;
+
+    for (const auto& pair: merges.asArray())
+    {
+        const auto& parts = pair.asArray();
+
+        if (parts.size() == 2)
+            mergeRank[mergeKey(parts[0].asString(), parts[1].asString())] = rank;
+
+        ++rank;
+    }
+
+    return mergeRank;
 }
+} // namespace
 
 std::optional<BpeTokenizer> BpeTokenizer::load(const std::string& tokenizerJsonPath)
 {
@@ -100,18 +118,7 @@ std::optional<BpeTokenizer> BpeTokenizer::load(const std::string& tokenizerJsonP
     for (const auto& [token, idValue]: vocabValue->asObject())
         tokenizer.vocab[token] = (int) idValue.asNumber();
 
-    auto rank = 0;
-
-    for (const auto& pair: mergesValue->asArray())
-    {
-        const auto& parts = pair.asArray();
-
-        if (parts.size() == 2)
-            tokenizer.mergeRank[mergeKey(parts[0].asString(), parts[1].asString())] =
-                rank;
-
-        ++rank;
-    }
+    tokenizer.mergeRank = readMergeRanks(*mergesValue);
 
     auto padEntry = tokenizer.vocab.find("<pad>");
     tokenizer.padTokenId = padEntry != tokenizer.vocab.end() ? padEntry->second : 0;
@@ -119,7 +126,8 @@ std::optional<BpeTokenizer> BpeTokenizer::load(const std::string& tokenizerJsonP
     return tokenizer;
 }
 
-std::vector<std::string> BpeTokenizer::symbolsFor(const std::string& normalizedText) const
+std::vector<std::string>
+    BpeTokenizer::symbolsFor(const std::string& normalizedText) const
 {
     auto result = std::vector<std::string> {};
 
@@ -195,4 +203,4 @@ TokenizeResult BpeTokenizer::encode(const std::string& text, int maxLength) cons
     result.validLength = count;
     return result;
 }
-}
+} // namespace eacp::SA3TextEncoder

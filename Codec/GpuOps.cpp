@@ -139,12 +139,12 @@ private:
 };
 } // namespace
 
-Tensor foldWithNewTokensGpu(ComputePass& pass,
-                            const Tensor& input,
-                            int inputSegSize,
-                            int outputSegSize,
-                            const Tensor& newTokens,
-                            Device& device)
+Tensor foldWithNewTokens(ComputePass& pass,
+                         const Tensor& input,
+                         int inputSegSize,
+                         int outputSegSize,
+                         const Tensor& newTokens,
+                         Device& device)
 {
     auto subChunkSize = inputSegSize + outputSegSize;
     auto numGroups = input.rows() / inputSegSize;
@@ -165,11 +165,11 @@ Tensor foldWithNewTokensGpu(ComputePass& pass,
     return result;
 }
 
-Tensor unfoldLastSegmentGpu(ComputePass& pass,
-                            const Tensor& input,
-                            int subChunkSize,
-                            int outputSegSize,
-                            Device& device)
+Tensor unfoldLastSegment(ComputePass& pass,
+                         const Tensor& input,
+                         int subChunkSize,
+                         int outputSegSize,
+                         Device& device)
 {
     auto numGroups = input.rows() / subChunkSize;
     auto columns = input.cols();

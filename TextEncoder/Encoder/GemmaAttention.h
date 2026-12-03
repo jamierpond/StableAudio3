@@ -23,17 +23,25 @@ public:
     GPU::Uniform<GPU::Float> softcap;
 
     EACP_SHADER(query,
-               key,
-               additiveMask,
-               scores,
-               headCount,
-               headDimension,
-               columnCount,
-               scale,
-               softcap)
+                key,
+                additiveMask,
+                scores,
+                headCount,
+                headDimension,
+                columnCount,
+                scale,
+                softcap)
 
 private:
     void define() override;
+};
+
+struct GemmaAttentionSettings
+{
+    int heads = 0;
+    int headDim = 0;
+    float scale = 0.f;
+    float softcap = 0.f;
 };
 
 ML::Tensor gemmaSelfAttention(GPU::ComputePass& pass,
@@ -41,9 +49,6 @@ ML::Tensor gemmaSelfAttention(GPU::ComputePass& pass,
                               const ML::Tensor& key,
                               const ML::Tensor& value,
                               const ML::Tensor& additiveMask,
-                              int heads,
-                              int headDim,
-                              float scale,
-                              float softcap,
+                              const GemmaAttentionSettings& settings,
                               GPU::Device& device = GPU::Device::shared());
-}
+} // namespace eacp::SA3TextEncoder

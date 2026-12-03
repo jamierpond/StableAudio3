@@ -15,41 +15,6 @@
 
 namespace eacp::SA3Codec
 {
-class SameCodec
-{
-public:
-    static SameCodec loadFromSafetensors(const ML::SafetensorsFile& file,
-                                         const CodecConfig& config = CodecConfig::sameS(),
-                                         const std::string& prefix = "pretransform.model",
-                                         GPU::Device& device = GPU::Device::shared());
-
-    ML::Tensor encode(const StereoWaveform& waveform,
-                      GPU::Device& device = GPU::Device::shared()) const;
-
-    StereoWaveform decode(const ML::Tensor& latent,
-                          int sampleCount,
-                          GPU::Device& device = GPU::Device::shared()) const;
-
-    ResamplingBlockWeights encoderBlock;
-    ML::Tensor encoderProjectionWeight;
-    ML::Tensor encoderProjectionBias;
-
-    ResamplingBlockWeights decoderBlock;
-    ML::Tensor decoderProjectionWeight;
-    ML::Tensor decoderProjectionBias;
-
-    SoftNormBottleneckWeights bottleneck;
-
-private:
-    SameCodec(ResamplingBlockWeights encoderBlockToUse,
-             ML::Tensor encoderProjectionWeightToUse,
-             ML::Tensor encoderProjectionBiasToUse,
-             ResamplingBlockWeights decoderBlockToUse,
-             ML::Tensor decoderProjectionWeightToUse,
-             ML::Tensor decoderProjectionBiasToUse,
-             SoftNormBottleneckWeights bottleneckToUse);
-};
-
 // Every kernel the codec dispatches, encoding and decoding, for a caller to
 // build ahead of its first use.
 
@@ -73,4 +38,33 @@ struct SameDecoder
 
     SoftNormBottleneckWeights bottleneck;
 };
-}
+
+class SameCodec
+{
+public:
+    static SameCodec
+        loadFromSafetensors(const ML::SafetensorsFile& file,
+                            const CodecConfig& config = CodecConfig::sameS(),
+                            const std::string& prefix = "pretransform.model",
+                            GPU::Device& device = GPU::Device::shared());
+
+    ML::Tensor encode(const StereoWaveform& waveform,
+                      GPU::Device& device = GPU::Device::shared()) const;
+
+    StereoWaveform decode(const ML::Tensor& latent,
+                          int sampleCount,
+                          GPU::Device& device = GPU::Device::shared()) const;
+
+    ResamplingBlockWeights encoderBlock;
+    ML::Tensor encoderProjectionWeight;
+    ML::Tensor encoderProjectionBias;
+
+    SameDecoder decoder;
+
+private:
+    SameCodec(ResamplingBlockWeights encoderBlockToUse,
+              ML::Tensor encoderProjectionWeightToUse,
+              ML::Tensor encoderProjectionBiasToUse,
+              SameDecoder decoderToUse);
+};
+} // namespace eacp::SA3Codec

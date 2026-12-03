@@ -1,6 +1,9 @@
 #include "GoldenFixture.h"
 
+#include <algorithm>
+#include <cmath>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 
 namespace eacp::SA3Codec::Test
@@ -26,5 +29,22 @@ std::vector<float> loadGoldenFloats(const std::string& name, int expectedCount)
         throw std::runtime_error("golden fixture shorter than expected: " + path);
 
     return values;
+}
+
+float maxAbsDifference(const std::vector<float>& a, const std::vector<float>& b)
+{
+    auto worst = 0.f;
+
+    for (auto i = std::size_t {}; i < a.size(); ++i)
+    {
+        auto difference = std::abs(a[i] - b[i]);
+
+        if (std::isnan(difference))
+            return std::numeric_limits<float>::infinity();
+
+        worst = std::max(worst, difference);
+    }
+
+    return worst;
 }
 } // namespace eacp::SA3Codec::Test

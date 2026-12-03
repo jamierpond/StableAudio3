@@ -5,32 +5,13 @@
 #include <eacp/ML/Kernels/TensorOps.h>
 
 #include <optional>
+#include <span>
 #include <stdexcept>
 
 namespace eacp::SA3Codec
 {
 using namespace eacp::GPU;
 using namespace eacp::ML;
-
-Tensor foldWithNewTokens(ComputePass& pass,
-                         const Tensor& input,
-                         int inputSegSize,
-                         int outputSegSize,
-                         const Tensor& newTokens,
-                         Device& device)
-{
-    return foldWithNewTokensGpu(
-        pass, input, inputSegSize, outputSegSize, newTokens, device);
-}
-
-Tensor unfoldLastSegment(ComputePass& pass,
-                         const Tensor& input,
-                         int subChunkSize,
-                         int outputSegSize,
-                         Device& device)
-{
-    return unfoldLastSegmentGpu(pass, input, subChunkSize, outputSegSize, device);
-}
 
 void checkChunkedRows(int rows, int effectiveChunkSize)
 {
@@ -45,9 +26,7 @@ namespace
 Tensor runChunkedStack(ComputePass& pass,
                        const Tensor& input,
                        int effectiveChunkSize,
-                       const std::vector<CodecBlockWeights>& layers,
-                       int layerStart,
-                       int layerEnd,
+                       std::span<const CodecBlockWeights> layers,
                        Device& device)
 {
     checkChunkedRows(input.rows(), effectiveChunkSize);
@@ -56,23 +35,18 @@ Tensor runChunkedStack(ComputePass& pass,
         AttentionBand {effectiveChunkSize, effectiveChunkSize, effectiveChunkSize};
     auto x = std::optional<Tensor> {};
 
-    for (auto layerIndex = layerStart; layerIndex < layerEnd; ++layerIndex)
-        x = applyCodecTransformerBlock(pass,
-                                       x.has_value() ? *x : input,
-                                       layers[(std::size_t) layerIndex],
-                                       band,
-                                       device);
+    for (const auto& layer: layers)
+        x = applyCodecTransformerBlock(
+            pass, x.has_value() ? *x : input, layer, band, device);
 
     return std::move(*x);
 }
 
 Tensor runSlidingWindowStack(const Tensor& input,
                              const std::vector<CodecBlockWeights>& layers,
-                             int leftRadius,
-                             int rightRadius,
+                             const AttentionBand& band,
                              Device& device)
 {
-    auto band = AttentionBand {leftRadius, rightRadius, input.rows()};
     auto x = std::optional<Tensor> {};
 
     // A command buffer per layer, not one for the stack: a layer's temporaries
@@ -105,20 +79,23 @@ Tensor applyChunkMidpointShift(ComputePass& pass,
     auto split = weights.transformerDepth / 2;
     auto shift = effectiveChunkSize / 2;
 
+    auto allLayers = std::span<const CodecBlockWeights> {weights.layers};
+    auto firstLayerCount = (std::size_t) split;
+    auto secondLayerCount = (std::size_t) (weights.transformerDepth - split);
+
     auto firstOut = runChunkedStack(
-        pass, folded, effectiveChunkSize, weights.layers, 0, split, device);
+        pass, folded, effectiveChunkSize, allLayers.first(firstLayerCount), device);
 
     auto headPad = sliceRows(pass, firstOut, 0, shift, device);
     auto tailPad = sliceRows(pass, firstOut, firstOut.rows() - shift, shift, device);
     auto padded = ML::concatRows(pass, {headPad, firstOut, tailPad}, device);
 
-    auto secondOut = runChunkedStack(pass,
-                                     padded,
-                                     effectiveChunkSize,
-                                     weights.layers,
-                                     split,
-                                     weights.transformerDepth,
-                                     device);
+    auto secondOut =
+        runChunkedStack(pass,
+                        padded,
+                        effectiveChunkSize,
+                        allLayers.subspan(firstLayerCount, secondLayerCount),
+                        device);
 
     return sliceRows(pass, secondOut, shift, firstOut.rows(), device);
 }
@@ -182,8 +159,8 @@ Tensor applyTransformerResamplingBlock(const Tensor& input,
     else
     {
         auto radius = weights.slidingWindowRadiusChunks * subChunkSize;
-        stacked =
-            runSlidingWindowStack(*folded, weights.layers, radius, radius, device);
+        auto band = AttentionBand {radius, radius, folded->rows()};
+        stacked = runSlidingWindowStack(*folded, weights.layers, band, device);
     }
 
     auto result = std::optional<Tensor> {};
