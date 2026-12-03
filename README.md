@@ -18,6 +18,29 @@ prints the one it picked), `--samplerSteps` (default 8), `--output`, and
 time for quality; the medium model at 50 steps makes 30 s in about 10 s on an
 M5 Max.
 
+## sa3-codec
+
+`sa3-codec` runs the SAME-L codec on its own: WAV to latents as JSON, and back.
+
+```bash
+cmake --build build --target sa3-codec
+build/sa3-codec encode in.wav -o encoded.json
+build/sa3-codec decode encoded.json -o decoded.wav
+build/sa3-codec interp a.json b.json -t 0.5 -o mix.json
+```
+
+Input is a 44.1 kHz WAV, 16, 24 or 32-bit PCM or 32-bit float, mono or stereo
+(mono goes to both channels). Any other rate is an error: there is no
+resampler. Output is 16-bit stereo at the input's length. The JSON holds
+`codec` and `revision` (the checkpoint), `sampleRate`, `channels`,
+`sampleCount`, `shape` (`[frames, 256]`, one frame per 4096 samples, the tail
+zero-padded) and `latent`, one array per frame. It uses
+`stabilityai/SAME-L`'s `model.safetensors`, fetched like the model checkpoints.
+
+`interp` mixes two latent files frame by frame, `(1 - t) * a + t * b` (`t`
+defaults to 0.5), over the shorter of the two; decode the result like any
+other.
+
 ## eacp
 
 eacp is fetched by CPM at configure time (`CMake/Findeacp.cmake`), from the

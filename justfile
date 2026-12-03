@@ -11,6 +11,10 @@ build:
     [[ -f build/CMakeCache.txt ]] || cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DEACP_UNITY_BUILD=OFF ${EACP:+-DCPM_eacp_SOURCE=$EACP}
     cmake --build build
 
+# Encode a WAV to SAME-L latents as JSON, or decode them back (sa3-codec).
+codec command input output: build
+    build/sa3-codec {{command}} "{{input}}" -o "{{output}}"
+
 # Build and run on a simulator (by name).
 ios-sim sim="iPhone 17 Pro":
     [[ -f build-ios-sim/CMakeCache.txt ]] || cmake -G Xcode -B build-ios-sim -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DEACP_UNITY_BUILD=OFF ${EACP:+-DCPM_eacp_SOURCE=$EACP}

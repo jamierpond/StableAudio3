@@ -1,5 +1,5 @@
-#include <eacp/Core/Utils/Files.h>
-#include <eacp/ML/Loader/Json.h>
+#include "GoldenIO.h"
+
 #include <TextEncoder/Tokenizer/BpeTokenizer.h>
 #include <Checkpoints.h>
 
@@ -38,26 +38,17 @@ auto tTokenizerMatchesRealTokenizerOnGoldenPrompts =
         return;
 
     auto goldenPath = std::string {SA3_TEXT_ENCODER_GOLDEN_DIR} + "/golden.json";
-    auto goldenText = Files::readFile(FilePath {goldenPath});
-    check(!goldenText.empty());
+    auto goldenPrompts = Test::readGoldenPrompts(goldenPath);
+    check(!goldenPrompts.empty());
 
-    auto parsed = ML::Json::parse(goldenText);
-    check(parsed.has_value());
-
-    if (!parsed.has_value())
-        return;
-
-    for (const auto& entry: parsed->asArray())
+    for (const auto& golden: goldenPrompts)
     {
-        auto prompt = entry.find("prompt")->asString();
-        auto expectedValidLength = (int) entry.find("valid_length")->asNumber();
-        const auto& expectedIds = entry.find("input_ids")->asArray();
+        const auto& expectedIds = golden.input_ids;
+        auto result = tokenizer->encode(golden.prompt, (int) expectedIds.size());
 
-        auto result = tokenizer->encode(prompt, (int) expectedIds.size());
-
-        check(result.validLength == expectedValidLength);
+        check(result.validLength == golden.valid_length);
 
         for (auto i = std::size_t {0}; i < expectedIds.size(); ++i)
-            check(result.ids[i] == (int) expectedIds[i].asNumber());
+            check(result.ids[i] == expectedIds[i]);
     }
 };

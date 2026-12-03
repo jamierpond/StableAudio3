@@ -4,7 +4,6 @@
 #include <eacp/GPU/CommandBuffer/CommandBuffer.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Loader/Json.h>
 #include <Checkpoints.h>
 #include <TextEncoder/Encoder/T5GemmaEncoder.h>
 
@@ -63,22 +62,15 @@ auto tLayer0MatchesGolden =
         return;
 
     auto goldenPath = std::string {SA3_TEXT_ENCODER_GOLDEN_DIR} + "/golden.json";
-    auto goldenText = Files::readFile(FilePath {goldenPath});
-    auto parsed = Json::parse(goldenText);
-    check(parsed.has_value());
-
-    if (!parsed.has_value())
-        return;
+    auto goldenPrompts = Test::readGoldenPrompts(goldenPath);
+    check(!goldenPrompts.empty());
 
     auto index = 0;
 
-    for (const auto& entry: parsed->asArray())
+    for (const auto& golden: goldenPrompts)
     {
-        auto validLength = (int) entry.find("valid_length")->asNumber();
-        auto ids = std::vector<int> {};
-
-        for (const auto& idValue: entry.find("input_ids")->asArray())
-            ids.push_back((int) idValue.asNumber());
+        const auto& ids = golden.input_ids;
+        auto validLength = golden.valid_length;
 
         std::optional<Tensor> result;
         auto commands = device.makeCommandBuffer();

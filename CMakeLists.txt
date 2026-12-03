@@ -12,6 +12,7 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/CMake")
 
+find_package(Miro REQUIRED)
 find_package(eacp REQUIRED)
 eacp_default_setup()
 
@@ -24,6 +25,7 @@ endif ()
 
 enable_testing()
 
+add_subdirectory(Loader)
 add_subdirectory(TextEncoder)
 add_subdirectory(Codec)
 add_subdirectory(DiT)
@@ -46,3 +48,7 @@ add_subdirectory(Tests)
 add_executable(StableAudio3 Main.cpp)
 target_link_libraries(StableAudio3 PRIVATE eacp-sa3-pipeline)
 set_default_target_setting(StableAudio3)
+
+add_executable(sa3-codec CodecMain.cpp)
+target_link_libraries(sa3-codec PRIVATE eacp-sa3-codec eacp-sa3-checkpoints)
+set_default_target_setting(sa3-codec)

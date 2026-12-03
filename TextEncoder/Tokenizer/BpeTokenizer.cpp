@@ -1,9 +1,11 @@
 #include "BpeTokenizer.h"
 
 #include <eacp/Core/Utils/Files.h>
-#include <eacp/ML/Loader/Json.h>
+
+#include <Miro/Reflect.h>
 
 #include <cstdio>
+#include <map>
 
 namespace eacp::SA3TextEncoder
 {
@@ -71,17 +73,38 @@ std::string mergeKey(const std::string& left, const std::string& right)
     return left + '\x1f' + right;
 }
 
-std::unordered_map<std::string, int> readMergeRanks(const ML::Json::Value& merges)
+struct TokenizerModelJson
+{
+    std::optional<std::map<std::string, int>> vocab;
+    std::optional<std::vector<std::vector<std::string>>> merges;
+
+    MIRO_REFLECT(vocab, merges)
+};
+
+struct TokenizerJson
+{
+    std::optional<TokenizerModelJson> model;
+
+    MIRO_REFLECT(model)
+};
+
+bool hasVocabAndMerges(const TokenizerModelJson& model)
+{
+    return model.vocab.has_value() && model.merges.has_value();
+}
+
+constexpr auto mergePartCount = std::size_t {2};
+
+std::unordered_map<std::string, int>
+    readMergeRanks(const std::vector<std::vector<std::string>>& merges)
 {
     auto mergeRank = std::unordered_map<std::string, int> {};
     auto rank = 0;
 
-    for (const auto& pair: merges.asArray())
+    for (const auto& parts: merges)
     {
-        const auto& parts = pair.asArray();
-
-        if (parts.size() == 2)
-            mergeRank[mergeKey(parts[0].asString(), parts[1].asString())] = rank;
+        if (parts.size() == mergePartCount)
+            mergeRank[mergeKey(parts[0], parts[1])] = rank;
 
         ++rank;
     }
@@ -97,28 +120,15 @@ std::optional<BpeTokenizer> BpeTokenizer::load(const std::string& tokenizerJsonP
     if (text.empty())
         return std::nullopt;
 
-    auto parsed = ML::Json::parse(text);
+    auto parsed = Miro::createFromJSONString<TokenizerJson>(text);
+    const auto& model = parsed.model;
 
-    if (!parsed.has_value())
-        return std::nullopt;
-
-    auto model = parsed->find("model");
-
-    if (model == nullptr)
-        return std::nullopt;
-
-    auto vocabValue = model->find("vocab");
-    auto mergesValue = model->find("merges");
-
-    if (vocabValue == nullptr || mergesValue == nullptr)
+    if (!model.has_value() || !hasVocabAndMerges(*model))
         return std::nullopt;
 
     auto tokenizer = BpeTokenizer {};
-
-    for (const auto& [token, idValue]: vocabValue->asObject())
-        tokenizer.vocab[token] = (int) idValue.asNumber();
-
-    tokenizer.mergeRank = readMergeRanks(*mergesValue);
+    tokenizer.vocab.insert(model->vocab->begin(), model->vocab->end());
+    tokenizer.mergeRank = readMergeRanks(*model->merges);
 
     auto padEntry = tokenizer.vocab.find("<pad>");
     tokenizer.padTokenId = padEntry != tokenizer.vocab.end() ? padEntry->second : 0;
