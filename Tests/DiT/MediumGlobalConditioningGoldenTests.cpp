@@ -5,7 +5,7 @@
 #include <eacp/GPU/CommandBuffer/CommandBuffer.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Loader/SafetensorsFile.h>
+#include <ML/Loader/SafetensorsFile.h>
 #include <DiT/SA3DiT.h>
 #include <DiT/Weights.h>
 
@@ -45,7 +45,7 @@ auto tMediumGlobalConditioningMatchesGolden =
 
     {
         auto pass = commands.beginCompute();
-        base = globalConditioning(pass, weights, 0.5f, 20.f, device);
+        base = globalConditioning(pass, weights, {0.5f, 20.f}, device);
     }
 
     commands.commit();

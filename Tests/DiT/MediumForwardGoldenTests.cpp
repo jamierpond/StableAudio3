@@ -5,7 +5,7 @@
 #include <eacp/GPU/CommandBuffer/CommandBuffer.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Loader/SafetensorsFile.h>
+#include <ML/Loader/SafetensorsFile.h>
 #include <DiT/SA3DiT.h>
 #include <DiT/Weights.h>
 
@@ -63,8 +63,8 @@ auto tMediumForwardMatchesGolden =
 
     {
         auto pass = commands.beginCompute();
-        out =
-            forward(pass, weights, latentTensor, 0.5f, 20.f, contextTensor, device);
+        out = forward(
+            pass, weights, {latentTensor, {0.5f, 20.f}, contextTensor}, device);
     }
 
     commands.commit();

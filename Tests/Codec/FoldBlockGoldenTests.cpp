@@ -3,8 +3,8 @@
 #include <eacp/Core/Utils/FilePath.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Kernels/Linear.h>
-#include <eacp/ML/Loader/SafetensorsFile.h>
+#include <ML/Kernels/Linear.h>
+#include <ML/Loader/SafetensorsFile.h>
 #include <Codec/PatchedPretransform.h>
 #include <Codec/SA3Codec.h>
 #include <Codec/TransformerResamplingBlock.h>
@@ -67,8 +67,8 @@ auto tEncoderResamplingBlockMatchesPython =
 
     auto patchedTensor = Tensor::fromHostF32(
         patched.data.data(), {patched.rows, patched.cols}, device);
-    auto blockOutput = std::optional<Tensor> {
-        applyTransformerResamplingBlock(patchedTensor, codec.encoderBlock, device)};
+    auto blockOutput = std::optional<Tensor> {applyTransformerResamplingBlock(
+        patchedTensor, codec.encoder.encoderBlock, device)};
 
     check(blockOutput->rows() == encoderBlockFrames);
     check(blockOutput->cols() == encoderBlockDim);

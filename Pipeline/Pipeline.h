@@ -2,7 +2,7 @@
 
 #include "../Checkpoints.h"
 
-#include <eacp/ML/Loader/SafetensorsFile.h>
+#include <ML/Loader/SafetensorsFile.h>
 #include <Codec/SA3Codec.h>
 #include <DiT/SA3DiT.h>
 #include <DiT/Weights.h>

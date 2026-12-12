@@ -3,7 +3,7 @@
 
 #include <eacp/Core/Utils/FilePath.h>
 #include <eacp/GPU/Device/Device.h>
-#include <eacp/ML/Loader/SafetensorsFile.h>
+#include <ML/Loader/SafetensorsFile.h>
 #include <Codec/SA3Codec.h>
 
 #include <cmath>

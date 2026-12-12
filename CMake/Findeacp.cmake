@@ -1,11 +1,9 @@
 include(CPM)
 
-# The fork branch carries the library work this app needs. Once it merges into
-# eyalamirmusic/eacp, point this at that repo and its develop branch.
 CPMAddPackage(
         NAME eacp
-        GITHUB_REPOSITORY jamierpond/eacp
-        GIT_TAG 4b6466ca3aa3f4507e5e5a004ebb1cd20d928289 # jp/stable-audio-infrence
+        GITHUB_REPOSITORY eyalamirmusic/eacp
+        GIT_TAG develop
 )
 
 # eacp's own Find modules (NanoTest) and helpers, which its CMakeLists only

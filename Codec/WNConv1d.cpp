@@ -3,7 +3,7 @@
 #include "GpuOps.h"
 
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Kernels/Linear.h>
+#include <ML/Kernels/Linear.h>
 
 #include <cmath>
 
@@ -72,13 +72,17 @@ Tensor applyWNConv1d(ComputePass& pass,
                      const WNConv1dWeights& weights,
                      Device& device)
 {
-    auto unfolded = conv1dUnfoldGpu(
-        pass, input, weights.shape.inChannels, weights.shape.kernelSize, device);
+    auto unfolded = conv1dUnfoldGpu(pass,
+                                    input,
+                                    {.inChannels = weights.shape.inChannels,
+                                     .kernelSize = weights.shape.kernelSize},
+                                    device);
 
-    return linear(pass,
-                  unfolded,
-                  weights.flatWeight,
-                  weights.shape.hasBias ? &weights.bias : nullptr,
-                  device);
+    if (weights.shape.hasBias)
+    {
+        return linear(pass, unfolded, weights.flatWeight, &weights.bias, device);
+    }
+
+    return linear(pass, unfolded, weights.flatWeight, nullptr, device);
 }
 } // namespace eacp::SA3Codec

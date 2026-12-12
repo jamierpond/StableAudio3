@@ -6,17 +6,24 @@
 #include "TransformerResamplingBlock.h"
 
 #include <eacp/GPU/Codegen/ComputeProgram.h>
-#include <eacp/GPU/Codegen/KernelCache.h>
 #include <eacp/GPU/Device/Device.h>
-#include <eacp/ML/Loader/SafetensorsFile.h>
-#include <eacp/ML/Tensor/Tensor.h>
+#include <ML/Loader/SafetensorsFile.h>
+#include <ML/Tensor/Tensor.h>
 
 #include <string>
 
 namespace eacp::SA3Codec
 {
-// Every kernel the codec dispatches, encoding and decoding, for a caller to
-// build ahead of its first use.
+struct SameEncoder
+{
+    ML::Tensor encode(const StereoWaveform& waveform,
+                      const SoftNormBottleneckWeights& bottleneck,
+                      GPU::Device& device = GPU::Device::shared()) const;
+
+    ResamplingBlockWeights encoderBlock;
+    ML::Tensor encoderProjectionWeight;
+    ML::Tensor encoderProjectionBias;
+};
 
 // SameCodec's decoding half on its own, for generation, which never encodes:
 // loading it leaves the encoder's weights on disk.
@@ -39,9 +46,8 @@ struct SameDecoder
     SoftNormBottleneckWeights bottleneck;
 };
 
-class SameCodec
+struct SameCodec
 {
-public:
     static SameCodec
         loadFromSafetensors(const ML::SafetensorsFile& file,
                             const CodecConfig& config = CodecConfig::sameS(),
@@ -55,16 +61,7 @@ public:
                           int sampleCount,
                           GPU::Device& device = GPU::Device::shared()) const;
 
-    ResamplingBlockWeights encoderBlock;
-    ML::Tensor encoderProjectionWeight;
-    ML::Tensor encoderProjectionBias;
-
+    SameEncoder encoder;
     SameDecoder decoder;
-
-private:
-    SameCodec(ResamplingBlockWeights encoderBlockToUse,
-              ML::Tensor encoderProjectionWeightToUse,
-              ML::Tensor encoderProjectionBiasToUse,
-              SameDecoder decoderToUse);
 };
 } // namespace eacp::SA3Codec

@@ -1,8 +1,8 @@
 #include <eacp/GPU/CommandBuffer/CommandBuffer.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Tensor/Tensor.h>
-#include <eacp/ML/Kernels/TensorOps.h>
+#include <ML/Kernels/TensorOps.h>
+#include <ML/Tensor/Tensor.h>
 #include <Sampler/Sampler.h>
 
 #include <NanoTest/NanoTest.h>
@@ -57,13 +57,10 @@ auto tPingpongMatchesHandDerivedRecurrence =
     { return scaleAndAdd(pass, x, velocityGain, x, 0.f, device); };
 
     constexpr auto steps = 3;
+    constexpr auto shape = LatentShape {.rows = 1, .columns = latentColumns};
 
-    auto result =
-        pingpongSampleWithModel(model,
-                                1,
-                                latentColumns,
-                                {.steps = steps, .noiseSource = constantNoise},
-                                device);
+    auto result = pingpongSampleWithModel(
+        model, shape, {.steps = steps, .noiseSource = constantNoise}, device);
 
     auto actual = result.toHostF32();
     auto expected =
@@ -91,11 +88,14 @@ auto tPingpongLastStepEqualsDenoisedWithZeroTail =
     auto zeroVelocityModel = [&](ComputePass& pass, const Tensor& x, float)
     { return scaleAndAdd(pass, x, 0.f, x, 0.f, device); };
 
-    auto result = pingpongSampleWithModel(zeroVelocityModel,
-                                          1,
-                                          latentColumns,
-                                          {.steps = 1, .noiseSource = constantNoise},
-                                          device);
+    constexpr auto shape = LatentShape {.rows = 1, .columns = latentColumns};
+    constexpr auto singleStep = 1;
+
+    auto result =
+        pingpongSampleWithModel(zeroVelocityModel,
+                                shape,
+                                {.steps = singleStep, .noiseSource = constantNoise},
+                                device);
 
     auto actual = result.toHostF32();
 

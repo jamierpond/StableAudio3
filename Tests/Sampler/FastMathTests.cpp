@@ -1,8 +1,8 @@
 #include <eacp/GPU/CommandBuffer/CommandBuffer.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Kernels/TensorOps.h>
-#include <eacp/ML/Tensor/Tensor.h>
+#include <ML/Kernels/TensorOps.h>
+#include <ML/Tensor/Tensor.h>
 
 #include <NanoTest/NanoTest.h>
 

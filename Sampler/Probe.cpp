@@ -1,7 +1,7 @@
 #include "Probe.h"
 
-#include <eacp/GPU/Codegen/KernelCache.h>
 #include <eacp/GPU/Frame/ComputePass.h>
+#include <ML/Kernels/KernelCache.h>
 
 namespace eacp::SA3Sampler
 {
@@ -13,15 +13,19 @@ MeanSquareColumnsKernel::MeanSquareColumnsKernel()
     compile();
 }
 
-void MeanSquareColumnsKernel::dispatch(ComputePass& pass,
-                                       int rows,
-                                       int columns,
-                                       int offset)
+void MeanSquareColumnsKernel::reduceColumns(ComputePass& pass,
+                                            const Tensor& source,
+                                            const ProbeOutputSlice& destination)
 {
-    rowCount = (std::uint32_t) rows;
-    columnCount = (std::uint32_t) columns;
-    outputOffset = (std::uint32_t) offset;
-    pass.dispatch(*this, columns);
+    auto rows = static_cast<std::uint32_t>(source.rows());
+    auto columns = static_cast<std::uint32_t>(source.cols());
+    auto offset = static_cast<std::uint32_t>(destination.offset);
+    input = source;
+    output = destination.buffer;
+    rowCount = rows;
+    columnCount = columns;
+    outputOffset = offset;
+    pass.dispatch(*this, source.cols());
 }
 
 void MeanSquareColumnsKernel::define()
@@ -46,11 +50,17 @@ MeanOfRunsKernel::MeanOfRunsKernel()
     compile();
 }
 
-void MeanOfRunsKernel::dispatch(ComputePass& pass, int runs, int length, int offset)
+void MeanOfRunsKernel::reduceRuns(ComputePass& pass,
+                                  const ProbeInputRuns& source,
+                                  const ProbeOutputSlice& destination)
 {
-    runLength = (std::uint32_t) length;
-    outputOffset = (std::uint32_t) offset;
-    pass.dispatch(*this, runs);
+    auto length = static_cast<std::uint32_t>(source.length);
+    auto offset = static_cast<std::uint32_t>(destination.offset);
+    input = source.buffer;
+    output = destination.buffer;
+    runLength = length;
+    outputOffset = offset;
+    pass.dispatch(*this, source.runs);
 }
 
 void MeanOfRunsKernel::define()
@@ -72,27 +82,17 @@ void MeanOfRunsKernel::define()
 
 void meanSquareColumns(ComputePass& pass,
                        const Tensor& input,
-                       const BufferRange& output,
-                       int offset,
+                       const ProbeOutputSlice& output,
                        Device& device)
 {
-    auto& kernel = sharedKernel<MeanSquareColumnsKernel>(device);
-    kernel.input = input;
-    kernel.output = output;
-    kernel.dispatch(pass, input.rows(), input.cols(), offset);
+    sharedKernel<MeanSquareColumnsKernel>(device).reduceColumns(pass, input, output);
 }
 
 void meanOfRuns(ComputePass& pass,
-                const BufferRange& input,
-                int runs,
-                int length,
-                const BufferRange& output,
-                int offset,
+                const ProbeInputRuns& input,
+                const ProbeOutputSlice& output,
                 Device& device)
 {
-    auto& kernel = sharedKernel<MeanOfRunsKernel>(device);
-    kernel.input = input;
-    kernel.output = output;
-    kernel.dispatch(pass, runs, length, offset);
+    sharedKernel<MeanOfRunsKernel>(device).reduceRuns(pass, input, output);
 }
 } // namespace eacp::SA3Sampler

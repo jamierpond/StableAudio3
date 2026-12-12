@@ -3,10 +3,9 @@
 #include "Ops.h"
 #include "Weights.h"
 
-#include <eacp/GPU/Codegen/KernelCache.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Tensor/Tensor.h>
+#include <ML/Tensor/Tensor.h>
 
 #include <functional>
 #include <optional>
@@ -51,30 +50,48 @@ ML::Tensor timestepEmbedding(GPU::ComputePass& pass,
                              float timestep,
                              GPU::Device& device = GPU::Device::shared());
 
+struct ConditioningInputs
+{
+    float timestep = 0.f;
+    float secondsTotal = 0.f;
+};
+
 ML::Tensor globalConditioning(GPU::ComputePass& pass,
                               const Weights& weights,
-                              float timestep,
-                              float secondsTotal,
+                              const ConditioningInputs& inputs,
                               GPU::Device& device = GPU::Device::shared());
 
+struct TransformerBlockLayer
+{
+    const DiTConfig& config;
+    const LayerWeights& weights;
+    const ML::Tensor& rotaryInvFreq;
+};
+
+struct ContextBlockInputs
+{
+    const ML::Tensor& hiddenStates;
+    const ML::Tensor& globalCondBase;
+    const ML::Tensor& crossAttnContext;
+    bool applyLocalConditioning = false;
+};
+
+struct PromptBlockInputs
+{
+    const ML::Tensor& hiddenStates;
+    const ML::Tensor& globalCondBase;
+    const PromptKeys& prompt;
+    bool applyLocalConditioning = false;
+};
+
 ML::Tensor transformerBlock(GPU::ComputePass& pass,
-                            const DiTConfig& config,
-                            const LayerWeights& layer,
-                            const ML::Tensor& x,
-                            const ML::Tensor& rotaryInvFreq,
-                            const ML::Tensor& globalCondBase,
-                            const ML::Tensor& crossAttnContext,
-                            bool applyLocalConditioning = false,
+                            const TransformerBlockLayer& layer,
+                            const ContextBlockInputs& inputs,
                             GPU::Device& device = GPU::Device::shared());
 
 ML::Tensor transformerBlock(GPU::ComputePass& pass,
-                            const DiTConfig& config,
-                            const LayerWeights& layer,
-                            const ML::Tensor& x,
-                            const ML::Tensor& rotaryInvFreq,
-                            const ML::Tensor& globalCondBase,
-                            const PromptKeys& prompt,
-                            bool applyLocalConditioning = false,
+                            const TransformerBlockLayer& layer,
+                            const PromptBlockInputs& inputs,
                             GPU::Device& device = GPU::Device::shared());
 
 // Called while forward() records, after each transformer block, with the
@@ -83,25 +100,31 @@ ML::Tensor transformerBlock(GPU::ComputePass& pass,
 using BlockObserver =
     std::function<void(GPU::ComputePass& pass, int block, const ML::Tensor& hidden)>;
 
-ML::Tensor forward(
-    GPU::ComputePass& pass,
-    const Weights& weights,
-    const ML::Tensor& latent,
-    float timestep,
-    float secondsTotal,
-    const Prompt& prompt,
-    GPU::Device& device = GPU::Device::shared(),
-    const BlockObserver& afterBlock =
-        [](GPU::ComputePass&, int, const ML::Tensor&) {});
+struct PromptForwardInputs
+{
+    const ML::Tensor& latent;
+    ConditioningInputs conditioning = {};
+    const Prompt& prompt;
+    BlockObserver afterBlock = [](GPU::ComputePass&, int, const ML::Tensor&) {};
+};
+
+struct ContextForwardInputs
+{
+    const ML::Tensor& latent;
+    ConditioningInputs conditioning = {};
+    const ML::Tensor& crossAttnContext;
+};
+
+ML::Tensor forward(GPU::ComputePass& pass,
+                   const Weights& weights,
+                   const PromptForwardInputs& inputs,
+                   GPU::Device& device = GPU::Device::shared());
 
 // forward() with the prompt prepared in the same pass: one step's worth of
 // work more than the form above, for a caller that runs one step.
 ML::Tensor forward(GPU::ComputePass& pass,
                    const Weights& weights,
-                   const ML::Tensor& latent,
-                   float timestep,
-                   float secondsTotal,
-                   const ML::Tensor& crossAttnContext,
+                   const ContextForwardInputs& inputs,
                    GPU::Device& device = GPU::Device::shared());
 
 // Every kernel a forward pass dispatches, for a caller to build ahead of the

@@ -36,7 +36,7 @@ void main()
         return;
     float v0 = 0.0;
     uint v1 = 0u;
-    while ((v1 < uniforms.u1))
+    while (v1 < uniforms.u1)
     {
         uint t0 = (gid / uniforms.u2);
         v0 = (v0 + (buffer0[((t0 * uniforms.u1) + v1)] * buffer1[(((((gid % uniforms.u2) * uniforms.u0) + (t0 % uniforms.u0)) * uniforms.u1) + v1)]));

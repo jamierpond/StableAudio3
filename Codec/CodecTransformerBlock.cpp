@@ -1,13 +1,13 @@
 #include "CodecTransformerBlock.h"
 
-#include <eacp/GPU/Codegen/KernelCache.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Kernels/BandedAttention.h>
-#include <eacp/ML/Kernels/Linear.h>
-#include <eacp/ML/Kernels/Norm.h>
-#include <eacp/ML/Kernels/RoPE.h>
-#include <eacp/ML/Kernels/SwiGLU.h>
-#include <eacp/ML/Kernels/TensorOps.h>
+#include <ML/Kernels/BandedAttention.h>
+#include <ML/Kernels/KernelCache.h>
+#include <ML/Kernels/Linear.h>
+#include <ML/Kernels/Norm.h>
+#include <ML/Kernels/RoPE.h>
+#include <ML/Kernels/SwiGLU.h>
+#include <ML/Kernels/TensorOps.h>
 
 namespace eacp::SA3Codec
 {
@@ -21,10 +21,11 @@ class SinGateKernel final : public ComputeProgram
 public:
     SinGateKernel() { compile(); }
 
-    void dispatch(ComputePass& pass, int rows, int inner)
+    void dispatch(ComputePass& pass, const Tensor& destination)
     {
-        innerDimension = (std::uint32_t) inner;
-        pass.dispatch(*this, rows * inner);
+        auto inner = (std::uint32_t) destination.cols();
+        innerDimension = inner;
+        pass.dispatch(*this, destination.rows() * destination.cols());
     }
 
     Uniform<InputBuffer> hidden;
@@ -48,124 +49,171 @@ private:
     }
 };
 
-Tensor sinGatedFeedForward(ComputePass& pass,
-                           const Tensor& input,
-                           const CodecBlockWeights& weights,
-                           Device& device)
+struct QueryKeyViewPair
 {
+    TensorView query;
+    TensorView key;
+};
+
+struct QueryKeyPair
+{
+    Tensor query;
+    Tensor key;
+};
+
+Tensor applyDynamicTanh(ComputePass& pass,
+                        const Tensor& input,
+                        const DynamicTanhWeights& norm,
+                        Device& device)
+{
+    return dynamicTanh(pass, input, norm.gamma, norm.beta, norm.alpha, device);
+}
+
+Tensor applySinGatedFeedForward(ComputePass& pass,
+                                const Tensor& input,
+                                const CodecBlockWeights& weights,
+                                Device& device)
+{
+    constexpr auto gatePairDivisor = 2;
     auto rows = input.rows();
-    auto inner = weights.ff0Weight.dim(0) / 2;
+    auto inner = weights.ff0Weight.dim(0) / gatePairDivisor;
 
     auto hidden = linear(pass, input, weights.ff0Weight, &weights.ff0Bias, device);
     auto gated = Tensor::uninitializedF32({rows, inner}, device);
 
-    auto& gateKernel = GPU::sharedKernel<SinGateKernel>(device);
+    auto& gateKernel = ML::sharedKernel<SinGateKernel>(device);
     gateKernel.hidden = hidden;
     gateKernel.output = gated;
-    gateKernel.dispatch(pass, rows, inner);
+    gateKernel.dispatch(pass, gated);
 
     return linear(pass, gated, weights.ff2Weight, &weights.ff2Bias, device);
 }
 
-Tensor applyAttentionWithResidual(ComputePass& pass,
-                                  const Tensor& input,
+QueryKeyPair normalizeQueryAndKey(ComputePass& pass,
+                                  const QueryKeyViewPair& pair,
                                   const CodecBlockWeights& weights,
-                                  const AttentionBand& band,
                                   Device& device)
 {
+    return QueryKeyPair {
+        .query = dynamicTanhPerHead(pass,
+                                    pair.query,
+                                    weights.qNorm.gamma,
+                                    weights.qNorm.beta,
+                                    weights.qNorm.alpha,
+                                    weights.headDim,
+                                    device),
+        .key = dynamicTanhPerHead(pass,
+                                  pair.key,
+                                  weights.kNorm.gamma,
+                                  weights.kNorm.beta,
+                                  weights.kNorm.alpha,
+                                  weights.headDim,
+                                  device),
+    };
+}
+
+QueryKeyPair rotateQueryAndKey(ComputePass& pass,
+                               const QueryKeyPair& pair,
+                               const BandedCodecBlock& block,
+                               Device& device)
+{
+    const auto& weights = block.weights;
+    return QueryKeyPair {
+        .query = applyRoPE(pass,
+                           pair.query,
+                           weights.invFreq,
+                           weights.heads,
+                           weights.headDim,
+                           block.band.segmentRows,
+                           device),
+        .key = applyRoPE(pass,
+                         pair.key,
+                         weights.invFreq,
+                         weights.heads,
+                         weights.headDim,
+                         block.band.segmentRows,
+                         device),
+    };
+}
+
+Tensor applyAttentionWithResidual(ComputePass& pass,
+                                  const Tensor& input,
+                                  const BandedCodecBlock& block,
+                                  Device& device)
+{
+    constexpr auto querySliceIndex = 0;
+    constexpr auto keySliceIndex = 1;
+    constexpr auto valueSliceIndex = 2;
+    constexpr auto differentialQuerySliceIndex = 3;
+    constexpr auto differentialKeySliceIndex = 4;
+
+    const auto& weights = block.weights;
     auto dim = weights.heads * weights.headDim;
     auto rows = input.rows();
 
-    auto normed = dynamicTanh(pass,
-                              input,
-                              weights.preNorm.gamma,
-                              weights.preNorm.beta,
-                              weights.preNorm.alpha,
-                              device);
+    auto normed = applyDynamicTanh(pass, input, weights.preNorm, device);
     auto qkv = linear(pass, normed, weights.qkvWeight, nullptr, device);
 
-    auto qTensor = qkv.columns(0 * dim, dim);
-    auto kTensor = qkv.columns(1 * dim, dim);
-    auto vTensor = qkv.columns(2 * dim, dim);
-    auto qDiffTensor = qkv.columns(3 * dim, dim);
-    auto kDiffTensor = qkv.columns(4 * dim, dim);
+    auto primarySlice = QueryKeyViewPair {
+        .query = qkv.columns(querySliceIndex * dim, dim),
+        .key = qkv.columns(keySliceIndex * dim, dim),
+    };
+    auto valueTensor = qkv.columns(valueSliceIndex * dim, dim);
+    auto differentialSlice = QueryKeyViewPair {
+        .query = qkv.columns(differentialQuerySliceIndex * dim, dim),
+        .key = qkv.columns(differentialKeySliceIndex * dim, dim),
+    };
 
-    auto qNormed = dynamicTanhPerHead(pass,
-                                      qTensor,
-                                      weights.qNorm.gamma,
-                                      weights.qNorm.beta,
-                                      weights.qNorm.alpha,
+    auto primaryNormed = normalizeQueryAndKey(pass, primarySlice, weights, device);
+    auto differentialNormed =
+        normalizeQueryAndKey(pass, differentialSlice, weights, device);
+
+    auto primaryRotated = rotateQueryAndKey(pass, primaryNormed, block, device);
+    auto differentialRotated =
+        rotateQueryAndKey(pass, differentialNormed, block, device);
+
+    auto primaryOut = bandedAttention(pass,
+                                      primaryRotated.query,
+                                      primaryRotated.key,
+                                      valueTensor,
+                                      weights.heads,
                                       weights.headDim,
+                                      block.band,
                                       device);
-    auto kNormed = dynamicTanhPerHead(pass,
-                                      kTensor,
-                                      weights.kNorm.gamma,
-                                      weights.kNorm.beta,
-                                      weights.kNorm.alpha,
-                                      weights.headDim,
-                                      device);
-    auto qDiffNormed = dynamicTanhPerHead(pass,
-                                          qDiffTensor,
-                                          weights.qNorm.gamma,
-                                          weights.qNorm.beta,
-                                          weights.qNorm.alpha,
-                                          weights.headDim,
-                                          device);
-    auto kDiffNormed = dynamicTanhPerHead(pass,
-                                          kDiffTensor,
-                                          weights.kNorm.gamma,
-                                          weights.kNorm.beta,
-                                          weights.kNorm.alpha,
-                                          weights.headDim,
-                                          device);
+    auto differentialOut = bandedAttention(pass,
+                                           differentialRotated.query,
+                                           differentialRotated.key,
+                                           valueTensor,
+                                           weights.heads,
+                                           weights.headDim,
+                                           block.band,
+                                           device);
 
-    auto qRoped = applyRoPE(pass,
-                            qNormed,
-                            weights.invFreq,
-                            weights.heads,
-                            weights.headDim,
-                            band.segmentRows,
-                            device);
-    auto kRoped = applyRoPE(pass,
-                            kNormed,
-                            weights.invFreq,
-                            weights.heads,
-                            weights.headDim,
-                            band.segmentRows,
-                            device);
-    auto qDiffRoped = applyRoPE(pass,
-                                qDiffNormed,
-                                weights.invFreq,
-                                weights.heads,
-                                weights.headDim,
-                                band.segmentRows,
-                                device);
-    auto kDiffRoped = applyRoPE(pass,
-                                kDiffNormed,
-                                weights.invFreq,
-                                weights.heads,
-                                weights.headDim,
-                                band.segmentRows,
-                                device);
-
-    auto primaryOut = bandedAttention(
-        pass, qRoped, kRoped, vTensor, weights.heads, weights.headDim, band, device);
-
-    auto diffOut = bandedAttention(pass,
-                                   qDiffRoped,
-                                   kDiffRoped,
-                                   vTensor,
-                                   weights.heads,
-                                   weights.headDim,
-                                   band,
-                                   device);
-
-    auto differential = subtract(pass, primaryOut, diffOut, device);
+    auto differential = subtract(pass, primaryOut, differentialOut, device);
     auto differentialFlat = reshape(std::move(differential), {rows, dim});
-
-    auto attnProjected =
+    auto projected =
         linear(pass, differentialFlat, weights.toOutWeight, nullptr, device);
-    return add(pass, input, attnProjected, device);
+
+    return add(pass, input, projected, device);
+}
+
+Tensor applyFeedForwardGate(ComputePass& pass,
+                            const Tensor& normed,
+                            const CodecBlockWeights& weights,
+                            Device& device)
+{
+    if (weights.useSinusoidalGate)
+    {
+        return applySinGatedFeedForward(pass, normed, weights, device);
+    }
+
+    return swiGLU(pass,
+                  normed,
+                  weights.ff0Weight,
+                  weights.ff0Bias,
+                  weights.ff2Weight,
+                  weights.ff2Bias,
+                  device);
 }
 
 Tensor applyFeedForwardWithResidual(ComputePass& pass,
@@ -173,36 +221,21 @@ Tensor applyFeedForwardWithResidual(ComputePass& pass,
                                     const CodecBlockWeights& weights,
                                     Device& device)
 {
-    auto ffNormed = dynamicTanh(pass,
-                                afterAttention,
-                                weights.ffNorm.gamma,
-                                weights.ffNorm.beta,
-                                weights.ffNorm.alpha,
-                                device);
-    auto ffOutput = weights.useSinusoidalGate
-                        ? sinGatedFeedForward(pass, ffNormed, weights, device)
-                        : swiGLU(pass,
-                                 ffNormed,
-                                 weights.ff0Weight,
-                                 weights.ff0Bias,
-                                 weights.ff2Weight,
-                                 weights.ff2Bias,
-                                 device);
+    auto normed = applyDynamicTanh(pass, afterAttention, weights.ffNorm, device);
+    auto gatedOutput = applyFeedForwardGate(pass, normed, weights, device);
 
-    return add(pass, afterAttention, ffOutput, device);
+    return add(pass, afterAttention, gatedOutput, device);
 }
 } // namespace
 
 Tensor applyCodecTransformerBlock(ComputePass& pass,
                                   const Tensor& input,
-                                  const CodecBlockWeights& weights,
-                                  const AttentionBand& band,
+                                  const BandedCodecBlock& block,
                                   Device& device)
 {
-    auto afterAttention =
-        applyAttentionWithResidual(pass, input, weights, band, device);
+    auto afterAttention = applyAttentionWithResidual(pass, input, block, device);
 
-    return applyFeedForwardWithResidual(pass, afterAttention, weights, device);
+    return applyFeedForwardWithResidual(pass, afterAttention, block.weights, device);
 }
 
 void forEachTransformerBlockShaderGraph(const GPU::ShaderGraphVisitor& visit)

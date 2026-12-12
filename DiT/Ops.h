@@ -1,7 +1,7 @@
 #pragma once
 
 #include <eacp/GPU/Codegen/ComputeProgram.h>
-#include <eacp/ML/Tensor/Tensor.h>
+#include <ML/Tensor/Tensor.h>
 
 namespace eacp::SA3DiT
 {
@@ -80,10 +80,15 @@ private:
     void define() override;
 };
 
+struct RowBroadcast
+{
+    const ML::Tensor& addend;
+    int rowStart = 0;
+};
+
 ML::Tensor addBroadcastRow(GPU::ComputePass& pass,
                            const ML::Tensor& values,
-                           const ML::Tensor& addend,
-                           int rowStart,
+                           const RowBroadcast& broadcast,
                            GPU::Device& device = GPU::Device::shared());
 
 struct ScaleAndShift
@@ -106,15 +111,21 @@ ML::Tensor sigmoidGate(GPU::ComputePass& pass,
                        GPU::Device& device = GPU::Device::shared());
 
 ML::Tensor squeezeTrailingUnitDim(ML::Tensor input);
+
 struct FrequencyRange
 {
     float minFreq = 0.f;
     float maxFreq = 0.f;
 };
 
+struct FourierFeatureInput
+{
+    float value = 0.f;
+    int dim = 0;
+    FrequencyRange frequencies = {};
+};
+
 ML::Tensor expoFourierFeatures(GPU::ComputePass& pass,
-                               float value,
-                               int dim,
-                               const FrequencyRange& frequencies,
+                               const FourierFeatureInput& input,
                                GPU::Device& device = GPU::Device::shared());
 } // namespace eacp::SA3DiT

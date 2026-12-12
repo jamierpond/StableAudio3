@@ -1,6 +1,7 @@
 #include <eacp/Core/Utils/Files.h>
 #include <eacp/GPU/Device/Device.h>
-#include <eacp/ML/Loader/SafetensorsFile.h>
+#include <ML/Loader/SafetensorsFile.h>
+#include <ea_data_structures/Structures/Vector.h>
 #include <Codec/SA3Codec.h>
 #include <Codec/WavFile.h>
 #include <Checkpoints.h>
@@ -8,11 +9,13 @@
 #include <Miro/Reflect.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <stdexcept>
 #include <string>
-#include <vector>
+#include <string_view>
 
 using namespace eacp;
 using namespace eacp::GPU;
@@ -20,10 +23,13 @@ using namespace eacp::ML;
 
 namespace
 {
-// The standalone SAME-L checkpoint: 44.1 kHz stereo in, one 256-wide latent
-// frame per 4096 samples out.
-constexpr auto sampleRate = 44100;
-constexpr auto downsamplingRatio = 4096;
+constexpr auto codecSampleRate = 44100;
+constexpr auto codecDownsamplingRatio = 4096;
+constexpr auto stereoChannelCount = 2;
+constexpr auto expectedLatentRank = 2;
+constexpr auto defaultInterpolationMix = 0.5;
+constexpr auto fullInterpolationWeight = 1.0;
+constexpr auto shortestDecimalBufferSize = std::size_t {32};
 
 const auto& codecRepo = SA3Checkpoints::sameL;
 
@@ -33,24 +39,58 @@ struct LatentFile
     std::string revision;
     int sampleRate = 0;
     int channels = 0;
-    // The input's length; decoding trims the padded tail back to it.
     int sampleCount = 0;
-    // {frames, latent channels}; latent[frame] holds one frame.
-    std::vector<int> shape;
-    std::vector<std::vector<double>> latent;
+    EA::Vector<int> shape;
+    EA::Vector<EA::Vector<double>> latent;
 
-    MIRO_REFLECT(codec, revision, sampleRate, channels, sampleCount, shape, latent)
+    MIRO_REFLECT_MEMBERS(codec,
+                         "codec",
+                         revision,
+                         "revision",
+                         sampleRate,
+                         "sampleRate",
+                         channels,
+                         "channels",
+                         sampleCount,
+                         "sampleCount",
+                         shape,
+                         "shape",
+                         latent,
+                         "latent");
 };
 
 struct Options
 {
     std::string command;
     std::string input;
-    // interp's second latent file, and how far towards it to go.
     std::string other;
-    double t = 0.5;
+    double interpolationMix = defaultInterpolationMix;
     std::string output;
 };
+
+using FlagSetter = void (*)(Options& options, const std::string& value);
+
+struct Flag
+{
+    std::string_view name;
+    FlagSetter applyValue;
+};
+
+constexpr auto flags = std::to_array<Flag>({
+    {"-o",
+     [](Options& options, const std::string& value) { options.output = value; }},
+    {"--output",
+     [](Options& options, const std::string& value) { options.output = value; }},
+    {"-t",
+     [](Options& options, const std::string& value)
+     { options.interpolationMix = std::atof(value.c_str()); }},
+    {"--t",
+     [](Options& options, const std::string& value)
+     { options.interpolationMix = std::atof(value.c_str()); }},
+});
+
+constexpr auto knownCommands =
+    std::to_array<std::string_view>({"encode", "decode", "interp"});
 
 void printUsage()
 {
@@ -61,42 +101,78 @@ void printUsage()
                  "  sa3-codec interp <a.json> <b.json> [-t 0.5] -o <out.json>\n");
 }
 
-Options parseOptions(int argc, char** argv)
+std::optional<Flag> findFlag(std::string_view name)
+{
+    for (const auto& flag: flags)
+    {
+        if (flag.name == name)
+            return flag;
+    }
+
+    return std::nullopt;
+}
+
+void appendPositionalArgument(Options& options, std::string_view argument)
+{
+    if (options.command.empty())
+        options.command = std::string {argument};
+    else if (options.input.empty())
+        options.input = std::string {argument};
+    else if (options.other.empty())
+        options.other = std::string {argument};
+}
+
+Options parseCommandLineOptions(int argc, char** argv)
 {
     auto options = Options {};
 
-    for (auto i = 1; i < argc; ++i)
+    for (auto index = 1; index < argc; ++index)
     {
-        auto arg = std::string {argv[i]};
-        auto hasValue = i + 1 < argc;
+        const auto flag = findFlag(argv[index]);
 
-        if ((arg == "-o" || arg == "--output") && hasValue)
-            options.output = argv[++i];
-        else if ((arg == "-t" || arg == "--t") && hasValue)
-            options.t = std::atof(argv[++i]);
-        else if (options.command.empty())
-            options.command = arg;
-        else if (options.input.empty())
-            options.input = arg;
-        else if (options.other.empty())
-            options.other = arg;
+        if (!flag)
+        {
+            appendPositionalArgument(options, argv[index]);
+            continue;
+        }
+
+        if (index + 1 < argc)
+            flag->applyValue(options, argv[++index]);
     }
 
     return options;
 }
 
-// The shortest decimal that reads back as the same float, rather than the
-// seventeen digits a double of it prints as.
-double shortFloat(float value)
+bool isKnownCommand(const Options& options)
 {
-    char text[32];
+    return std::ranges::find(knownCommands, options.command) != knownCommands.end();
+}
+
+bool hasValidCommandLineOptions(const Options& options)
+{
+    if (!isKnownCommand(options))
+        return false;
+
+    if (options.input.empty() || options.output.empty())
+        return false;
+
+    if (options.command == "interp")
+        return !options.other.empty();
+
+    return true;
+}
+
+// Nine digits print the shortest decimal that reads back as the same float.
+double roundFloatToShortestDecimal(float value)
+{
+    char text[shortestDecimalBufferSize];
     std::snprintf(text, sizeof(text), "%.9g", value);
     return std::strtod(text, nullptr);
 }
 
-SafetensorsFile openCheckpoint()
+SafetensorsFile openCodecCheckpoint()
 {
-    auto path = SA3Checkpoints::fetch(codecRepo, "model.safetensors");
+    const auto path = SA3Checkpoints::fetch(codecRepo, "model.safetensors");
     auto file = SafetensorsFile::open(path);
 
     if (!file.has_value())
@@ -105,165 +181,263 @@ SafetensorsFile openCheckpoint()
     return std::move(*file);
 }
 
-void writeText(const std::string& path, const std::string& text)
+void writeLatentFile(const FilePath& path, const LatentFile& latentFile)
 {
-    Files::writeFile(
-        FilePath {path},
-        Span<const std::uint8_t> {reinterpret_cast<const std::uint8_t*>(text.data()),
-                                  (int) text.size()});
+    const auto jsonText = Miro::toJSONString(latentFile);
+    const auto bytePointer = reinterpret_cast<const std::uint8_t*>(jsonText.data());
+    const auto byteCount = static_cast<int>(jsonText.size());
+    Files::writeFile(path, Span<const std::uint8_t> {bytePointer, byteCount});
 }
 
-void encode(const Options& options, Device& device)
+bool hasExpectedLatentShape(const LatentFile& latentFile)
+{
+    const auto latentChannels = SA3Codec::CodecConfig::sameL().channels;
+
+    if (latentFile.shape.size() != expectedLatentRank)
+        return false;
+
+    if (latentFile.shape[0] == 0 || latentFile.shape[1] != latentChannels)
+        return false;
+
+    return latentFile.shape[0] == latentFile.latent.size();
+}
+
+bool hasExpectedFrameWidths(const LatentFile& latentFile)
+{
+    const auto latentChannels = SA3Codec::CodecConfig::sameL().channels;
+
+    for (const auto& frame: latentFile.latent)
+    {
+        if (frame.size() != latentChannels)
+            return false;
+    }
+
+    return true;
+}
+
+void validateLatentFile(const LatentFile& latentFile, const FilePath& path)
+{
+    if (latentFile.codec != codecRepo.id)
+    {
+        throw std::runtime_error(path.str() + " is for codec '" + latentFile.codec
+                                 + "', not " + codecRepo.id);
+    }
+
+    if (latentFile.sampleRate != codecSampleRate
+        || latentFile.channels != stereoChannelCount)
+    {
+        throw std::runtime_error(path.str() + " is not 44100 Hz stereo");
+    }
+
+    const auto latentChannels = SA3Codec::CodecConfig::sameL().channels;
+
+    if (!hasExpectedLatentShape(latentFile))
+    {
+        throw std::runtime_error(path.str() + " has a bad shape; expected {frames, "
+                                 + std::to_string(latentChannels) + "}");
+    }
+
+    if (!hasExpectedFrameWidths(latentFile))
+    {
+        throw std::runtime_error(path.str() + " has a latent frame that is not "
+                                 + std::to_string(latentChannels) + " wide");
+    }
+}
+
+LatentFile readLatentFile(const FilePath& path)
+{
+    auto result = LatentFile {};
+
+    // Miro::fromJSON swallows parse errors; Json::parse throws on malformed JSON.
+    Miro::fromJSON(result, Miro::Json::parse(Files::readFile(path)));
+    validateLatentFile(result, path);
+    return result;
+}
+
+SA3Codec::WavFileContents readAndValidateCodecWavInput(const Options& options)
 {
     auto wav = SA3Codec::readWavFile(options.input);
 
-    if (wav.sampleRate != sampleRate)
+    if (wav.sampleRate != codecSampleRate)
+    {
         throw std::runtime_error(
             options.input + " is " + std::to_string(wav.sampleRate)
-            + " Hz; the codec takes " + std::to_string(sampleRate)
+            + " Hz; the codec takes " + std::to_string(codecSampleRate)
             + " Hz. Resample it first.");
+    }
 
-    auto sampleCount = (int) wav.waveform.left.size();
-
-    if (sampleCount == 0)
+    if (wav.waveform.left.empty())
         throw std::runtime_error(options.input + " has no samples");
 
-    // Zero-padded to whole latent frames.
-    auto frames = (sampleCount + downsamplingRatio - 1) / downsamplingRatio;
-    wav.waveform.left.resize((std::size_t) (frames * downsamplingRatio), 0.f);
-    wav.waveform.right.resize((std::size_t) (frames * downsamplingRatio), 0.f);
+    return wav;
+}
 
-    auto file = openCheckpoint();
-    auto codec = SA3Codec::SameCodec::loadFromSafetensors(
-        file, SA3Codec::CodecConfig::sameL(), "", device);
+void padWaveformToWholeLatentFrames(SA3Codec::StereoWaveform& waveform)
+{
+    const auto sampleCount = static_cast<int>(waveform.left.size());
+    const auto frameCount =
+        (sampleCount + codecDownsamplingRatio - 1) / codecDownsamplingRatio;
+    const auto paddedSampleCount =
+        static_cast<std::size_t>(frameCount * codecDownsamplingRatio);
+    waveform.left.resize(paddedSampleCount, 0.f);
+    waveform.right.resize(paddedSampleCount, 0.f);
+}
 
-    auto latent = codec.encode(wav.waveform, device);
-    auto values = latent.toHostF32();
-    auto rows = latent.rows();
-    auto cols = latent.cols();
+EA::Vector<EA::Vector<double>> formatLatentTensorRows(const Tensor& latent)
+{
+    const auto hostValues = latent.toHostF32();
+    const auto rowCount = latent.rows();
+    const auto columnCount = latent.cols();
 
-    auto result = LatentFile {};
-    result.codec = codecRepo.id;
-    result.revision = codecRepo.revision;
-    result.sampleRate = sampleRate;
-    result.channels = 2;
-    result.sampleCount = sampleCount;
-    result.shape = {rows, cols};
-    result.latent.resize((std::size_t) rows);
+    auto rows = EA::Vector<EA::Vector<double>> {};
+    rows.resize(rowCount);
 
-    for (auto row = 0; row < rows; ++row)
-        for (auto col = 0; col < cols; ++col)
-            result.latent[(std::size_t) row].push_back(
-                shortFloat(values[(std::size_t) (row * cols + col)]));
+    for (auto row = 0; row < rowCount; ++row)
+    {
+        rows[row].reserve(columnCount);
 
-    writeText(options.output, Miro::toJSONString(result));
+        for (auto column = 0; column < columnCount; ++column)
+        {
+            const auto flatIndex =
+                static_cast<std::size_t>(row * columnCount + column);
+            rows[row].add(roundFloatToShortestDecimal(hostValues[flatIndex]));
+        }
+    }
+
+    return rows;
+}
+
+void runEncodeCommand(const Options& options, Device& device)
+{
+    auto wav = readAndValidateCodecWavInput(options);
+    const auto sampleCount = static_cast<int>(wav.waveform.left.size());
+    padWaveformToWholeLatentFrames(wav.waveform);
+
+    auto checkpoint = openCodecCheckpoint();
+    const auto codec = SA3Codec::SameCodec::loadFromSafetensors(
+        checkpoint, SA3Codec::CodecConfig::sameL(), "", device);
+    const auto latent = codec.encode(wav.waveform, device);
+
+    auto latentFile = LatentFile {};
+    latentFile.codec = codecRepo.id;
+    latentFile.revision = codecRepo.revision;
+    latentFile.sampleRate = codecSampleRate;
+    latentFile.channels = stereoChannelCount;
+    latentFile.sampleCount = sampleCount;
+    latentFile.shape = {latent.rows(), latent.cols()};
+    latentFile.latent = formatLatentTensorRows(latent);
+
+    writeLatentFile(FilePath {options.output}, latentFile);
 
     std::printf("Encoded %d samples (%d channels) to %d x %d latents in %s\n",
                 sampleCount,
                 wav.channels,
-                rows,
-                cols,
+                latent.rows(),
+                latent.cols(),
                 options.output.c_str());
 }
 
-LatentFile readLatentFile(const std::string& path)
+Tensor uploadLatentToDevice(const LatentFile& latentFile, Device& device)
 {
-    auto result = LatentFile {};
+    const auto rowCount = latentFile.shape[0];
+    const auto columnCount = latentFile.shape[1];
 
-    // fromJSON never throws; Json::parse does, on malformed text.
-    Miro::fromJSON(result, Miro::Json::parse(Files::readFile(FilePath {path})));
+    auto flatValues = EA::Vector<float> {};
+    flatValues.reserve(rowCount * columnCount);
 
-    auto latentChannels = SA3Codec::CodecConfig::sameL().channels;
+    for (const auto& frame: latentFile.latent)
+    {
+        for (const auto value: frame)
+        {
+            const auto floatValue = static_cast<float>(value);
+            flatValues.add(floatValue);
+        }
+    }
 
-    if (result.codec != codecRepo.id)
-        throw std::runtime_error(path + " is for codec '" + result.codec + "', not "
-                                 + codecRepo.id);
+    return Tensor::fromHostF32(flatValues.data(), {rowCount, columnCount}, device);
+}
 
-    if (result.sampleRate != sampleRate || result.channels != 2)
-        throw std::runtime_error(path + " is not 44100 Hz stereo");
+void runDecodeCommand(const Options& options, Device& device)
+{
+    const auto latentFile = readLatentFile(FilePath {options.input});
+    const auto rowCount = latentFile.shape[0];
+    const auto columnCount = latentFile.shape[1];
 
-    if (result.shape.size() != 2 || result.shape[1] != latentChannels
-        || result.shape[0] != (int) result.latent.size() || result.shape[0] == 0)
-        throw std::runtime_error(path + " has a bad shape; expected {frames, "
-                                 + std::to_string(latentChannels) + "}");
+    auto checkpoint = openCodecCheckpoint();
+    const auto decoder = SA3Codec::SameDecoder::loadFromSafetensors(
+        checkpoint, SA3Codec::CodecConfig::sameL(), "", device);
+    const auto latent = uploadLatentToDevice(latentFile, device);
+    const auto waveform = decoder.decode(latent, latentFile.sampleCount, device);
 
-    for (const auto& frame: result.latent)
-        if ((int) frame.size() != latentChannels)
-            throw std::runtime_error(path + " has a latent frame that is not "
-                                     + std::to_string(latentChannels) + " wide");
+    if (!SA3Codec::writeWavFile(options.output, waveform, codecSampleRate))
+        throw std::runtime_error("Could not write " + options.output);
+
+    const auto decodedSampleCount = static_cast<int>(waveform.left.size());
+    std::printf("Decoded %d x %d latents to %d samples in %s\n",
+                rowCount,
+                columnCount,
+                decodedSampleCount,
+                options.output.c_str());
+}
+
+LatentFile blendLatentFiles(const LatentFile& first,
+                            const LatentFile& second,
+                            const Options& options)
+{
+    auto result = first;
+    const auto frameCount = std::min(first.shape[0], second.shape[0]);
+    const auto columnCount = result.shape[1];
+    const auto firstWeight = fullInterpolationWeight - options.interpolationMix;
+
+    result.shape[0] = frameCount;
+    result.sampleCount = std::min(first.sampleCount, second.sampleCount);
+    result.latent.resize(frameCount);
+
+    for (auto frame = 0; frame < frameCount; ++frame)
+    {
+        for (auto column = 0; column < columnCount; ++column)
+        {
+            const auto blended =
+                firstWeight * result.latent[frame][column]
+                + options.interpolationMix * second.latent[frame][column];
+            const auto blendedFloat = static_cast<float>(blended);
+            result.latent[frame][column] = roundFloatToShortestDecimal(blendedFloat);
+        }
+    }
 
     return result;
 }
 
-void decode(const Options& options, Device& device)
+void runInterpolateCommand(const Options& options)
 {
-    auto latentFile = readLatentFile(options.input);
-    auto rows = latentFile.shape[0];
-    auto cols = latentFile.shape[1];
+    const auto first = readLatentFile(FilePath {options.input});
+    const auto second = readLatentFile(FilePath {options.other});
+    const auto mixed = blendLatentFiles(first, second, options);
 
-    auto values = std::vector<float> {};
-    values.reserve((std::size_t) (rows * cols));
-
-    for (const auto& frame: latentFile.latent)
-        for (auto value: frame)
-            values.push_back((float) value);
-
-    auto file = openCheckpoint();
-    auto decoder = SA3Codec::SameDecoder::loadFromSafetensors(
-        file, SA3Codec::CodecConfig::sameL(), "", device);
-
-    auto latent = Tensor::fromHostF32(values.data(), {rows, cols}, device);
-    auto waveform = decoder.decode(latent, latentFile.sampleCount, device);
-
-    if (!SA3Codec::writeWavFile(options.output, waveform, sampleRate))
-        throw std::runtime_error("Could not write " + options.output);
-
-    std::printf("Decoded %d x %d latents to %d samples in %s\n",
-                rows,
-                cols,
-                (int) waveform.left.size(),
-                options.output.c_str());
-}
-// Frame by frame, (1 - t) * a + t * b, over the shorter of the two.
-void interpolate(const Options& options)
-{
-    auto a = readLatentFile(options.input);
-    auto b = readLatentFile(options.other);
-
-    auto result = a;
-    auto frames = std::min(a.shape[0], b.shape[0]);
-    result.shape[0] = frames;
-    result.sampleCount = std::min(a.sampleCount, b.sampleCount);
-    result.latent.resize((std::size_t) frames);
-
-    for (auto frame = 0; frame < frames; ++frame)
-        for (auto col = 0; col < result.shape[1]; ++col)
-        {
-            auto index = (std::size_t) col;
-            auto& value = result.latent[(std::size_t) frame][index];
-            value = shortFloat(
-                (float) ((1.0 - options.t) * value
-                         + options.t * b.latent[(std::size_t) frame][index]));
-        }
-
-    writeText(options.output, Miro::toJSONString(result));
+    writeLatentFile(FilePath {options.output}, mixed);
 
     std::printf("Mixed %d frames at t = %g into %s\n",
-                frames,
-                options.t,
+                mixed.shape[0],
+                options.interpolationMix,
                 options.output.c_str());
+}
+
+void runSelectedCommand(const Options& options, Device& device)
+{
+    if (options.command == "interp")
+        runInterpolateCommand(options);
+    else if (options.command == "encode")
+        runEncodeCommand(options, device);
+    else
+        runDecodeCommand(options, device);
 }
 } // namespace
 
 int main(int argc, char** argv)
 {
-    auto options = parseOptions(argc, argv);
+    const auto options = parseCommandLineOptions(argc, argv);
 
-    auto isInterp = options.command == "interp";
-
-    if ((options.command != "encode" && options.command != "decode" && !isInterp)
-        || options.input.empty() || options.output.empty()
-        || (isInterp && options.other.empty()))
+    if (!hasValidCommandLineOptions(options))
     {
         printUsage();
         return 1;
@@ -279,12 +453,7 @@ int main(int argc, char** argv)
 
     try
     {
-        if (isInterp)
-            interpolate(options);
-        else if (options.command == "encode")
-            encode(options, device);
-        else
-            decode(options, device);
+        runSelectedCommand(options, device);
     }
     catch (const std::exception& error)
     {

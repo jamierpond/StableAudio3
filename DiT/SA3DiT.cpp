@@ -2,15 +2,14 @@
 
 #include "Ops.h"
 
-#include <eacp/GPU/Codegen/KernelCache.h>
 #include <eacp/GPU/CommandBuffer/CommandBuffer.h>
-#include <eacp/ML/Kernels/Activation.h>
-#include <eacp/ML/Kernels/Attention.h>
-#include <eacp/ML/Kernels/Linear.h>
-#include <eacp/ML/Kernels/Norm.h>
-#include <eacp/ML/Kernels/RoPE.h>
-#include <eacp/ML/Kernels/SwiGLU.h>
-#include <eacp/ML/Kernels/TensorOps.h>
+#include <ML/Kernels/Activation.h>
+#include <ML/Kernels/Attention.h>
+#include <ML/Kernels/Linear.h>
+#include <ML/Kernels/Norm.h>
+#include <ML/Kernels/RoPE.h>
+#include <ML/Kernels/SwiGLU.h>
+#include <ML/Kernels/TensorOps.h>
 
 #include <algorithm>
 #include <optional>
@@ -23,12 +22,18 @@ using namespace eacp::ML;
 
 namespace
 {
-Tensor withLocalConditioning(ComputePass& pass,
-                             const DiTConfig& config,
-                             const LayerWeights& layer,
-                             Tensor x,
-                             Device& device)
+struct LayerContext
 {
+    const DiTConfig& config;
+    const LayerWeights& layer;
+    Device& device;
+};
+
+Tensor addLocalConditioning(ComputePass& pass, const LayerContext& context, Tensor x)
+{
+    auto& config = context.config;
+    auto& layer = context.layer;
+    auto& device = context.device;
     auto zeros = std::vector<float>((std::size_t) config.localAddCondDim, 0.f);
     auto zerosTensor =
         Tensor::fromHostF32(zeros.data(), {1, config.localAddCondDim}, device);
@@ -41,9 +46,8 @@ Tensor withLocalConditioning(ComputePass& pass,
     auto localEmb = linear(
         pass, localH, layer.toLocalEmbed2Weight, &layer.toLocalEmbed2Bias, device);
 
-    return addBroadcastRow(pass, x, localEmb, config.numMemoryTokens, device);
+    return addBroadcastRow(pass, x, {localEmb, config.numMemoryTokens}, device);
 }
-
 } // namespace
 
 Tensor timestepEmbedding(ComputePass& pass,
@@ -55,9 +59,9 @@ Tensor timestepEmbedding(ComputePass& pass,
 
     auto fourierTensor =
         expoFourierFeatures(pass,
-                            timestep,
-                            config.timestepFeaturesDim,
-                            {config.timestepMinFreq, config.timestepMaxFreq},
+                            {timestep,
+                             config.timestepFeaturesDim,
+                             {config.timestepMinFreq, config.timestepMaxFreq}},
                             device);
 
     auto h = linear(pass,
@@ -77,23 +81,22 @@ Tensor timestepEmbedding(ComputePass& pass,
 
 Tensor globalConditioning(ComputePass& pass,
                           const Weights& weights,
-                          float timestep,
-                          float secondsTotal,
+                          const ConditioningInputs& inputs,
                           Device& device)
 {
     auto& config = weights.config;
 
-    auto timestepEmbed = timestepEmbedding(pass, weights, timestep, device);
+    auto timestepEmbed = timestepEmbedding(pass, weights, inputs.timestep, device);
 
-    auto clamped =
-        std::min(std::max(secondsTotal, config.secondsMinVal), config.secondsMaxVal);
+    auto clamped = std::min(std::max(inputs.secondsTotal, config.secondsMinVal),
+                            config.secondsMaxVal);
     auto normalizedSeconds = clamped / config.secondsMaxVal;
 
     auto secondsFourierTensor =
         expoFourierFeatures(pass,
-                            normalizedSeconds,
-                            config.timestepFeaturesDim,
-                            {config.timestepMinFreq, config.timestepMaxFreq},
+                            {normalizedSeconds,
+                             config.timestepFeaturesDim,
+                             {config.timestepMinFreq, config.timestepMaxFreq}},
                             device);
 
     auto secondsRaw = linear(pass,
@@ -127,13 +130,14 @@ Tensor globalConditioning(ComputePass& pass,
 
 namespace
 {
-Tensor selfAttentionOutput(ComputePass& pass,
-                           const DiTConfig& config,
-                           const LayerWeights& layer,
-                           const Tensor& xm,
-                           const Tensor& rotaryInvFreq,
-                           Device& device)
+Tensor computeSelfAttentionOutput(ComputePass& pass,
+                                  const LayerContext& context,
+                                  const Tensor& xm,
+                                  const Tensor& rotaryInvFreq)
 {
+    auto& config = context.config;
+    auto& layer = context.layer;
+    auto& device = context.device;
     auto embedDimC = config.embedDim;
     auto qkv = linear(pass, xm, layer.selfAttnQKVWeight, nullptr, device);
     auto q = qkv.columns(0 * embedDimC, embedDimC);
@@ -191,12 +195,13 @@ Tensor selfAttentionOutput(ComputePass& pass,
     return subtract(pass, mainAttn, diffAttn, device);
 }
 
-PromptKeys promptKeysFor(ComputePass& pass,
-                         const DiTConfig& config,
-                         const LayerWeights& layer,
-                         const Tensor& projectedContext,
-                         Device& device)
+PromptKeys computePromptKeys(ComputePass& pass,
+                             const LayerContext& context,
+                             const Tensor& projectedContext)
 {
+    auto& config = context.config;
+    auto& layer = context.layer;
+    auto& device = context.device;
     auto embedDimC = config.embedDim;
     auto keysAndValues =
         linear(pass, projectedContext, layer.crossAttnKVWeight, nullptr, device);
@@ -238,13 +243,14 @@ Tensor projectContext(ComputePass& pass,
     return linear(pass, projected, weights.toCondEmbed2Weight, nullptr, device);
 }
 
-Tensor crossAttentionOutput(ComputePass& pass,
-                            const DiTConfig& config,
-                            const LayerWeights& layer,
-                            const Tensor& xn2,
-                            const PromptKeys& prompt,
-                            Device& device)
+Tensor computeCrossAttentionOutput(ComputePass& pass,
+                                   const LayerContext& context,
+                                   const Tensor& xn2,
+                                   const PromptKeys& prompt)
 {
+    auto& config = context.config;
+    auto& layer = context.layer;
+    auto& device = context.device;
     auto embedDimC = config.embedDim;
 
     if (!config.differential)
@@ -306,42 +312,36 @@ Tensor crossAttentionOutput(ComputePass& pass,
 } // namespace
 
 Tensor transformerBlock(ComputePass& pass,
-                        const DiTConfig& config,
-                        const LayerWeights& layer,
-                        const Tensor& x,
-                        const Tensor& rotaryInvFreq,
-                        const Tensor& globalCondBase,
-                        const Tensor& crossAttnContext,
-                        bool applyLocalConditioning,
+                        const TransformerBlockLayer& blockLayer,
+                        const ContextBlockInputs& inputs,
                         Device& device)
 {
-    auto prompt = promptKeysFor(pass, config, layer, crossAttnContext, device);
+    auto context = LayerContext {blockLayer.config, blockLayer.weights, device};
+    auto prompt = computePromptKeys(pass, context, inputs.crossAttnContext);
 
     return transformerBlock(pass,
-                            config,
-                            layer,
-                            x,
-                            rotaryInvFreq,
-                            globalCondBase,
-                            prompt,
-                            applyLocalConditioning,
+                            blockLayer,
+                            {inputs.hiddenStates,
+                             inputs.globalCondBase,
+                             prompt,
+                             inputs.applyLocalConditioning},
                             device);
 }
 
 Tensor transformerBlock(ComputePass& pass,
-                        const DiTConfig& config,
-                        const LayerWeights& layer,
-                        const Tensor& x,
-                        const Tensor& rotaryInvFreq,
-                        const Tensor& globalCondBase,
-                        const PromptKeys& prompt,
-                        bool applyLocalConditioning,
+                        const TransformerBlockLayer& blockLayer,
+                        const PromptBlockInputs& inputs,
                         Device& device)
 {
+    auto& config = blockLayer.config;
+    auto& layer = blockLayer.weights;
+    auto& x = inputs.hiddenStates;
+    auto context = LayerContext {config, layer, device};
     auto embedDimC = config.embedDim;
     auto seqLen = x.rows();
 
-    auto modulation = add(pass, globalCondBase, layer.toScaleShiftGate, device);
+    auto modulation =
+        add(pass, inputs.globalCondBase, layer.toScaleShiftGate, device);
 
     // The modulation is one row of six: each part is read where it lies.
     auto modulationPart = [&](int part)
@@ -362,7 +362,7 @@ Tensor transformerBlock(ComputePass& pass,
     auto xm = adaLNModulate(pass, xn, {scaleSelf, shiftSelf}, device);
 
     auto attnOut =
-        selfAttentionOutput(pass, config, layer, xm, rotaryInvFreq, device);
+        computeSelfAttentionOutput(pass, context, xm, blockLayer.rotaryInvFreq);
     auto attnFlat = reshape(std::move(attnOut), {seqLen, embedDimC});
     auto attnProj = linear(pass, attnFlat, layer.selfAttnOutWeight, nullptr, device);
     auto gatedSelf = sigmoidGate(pass, attnProj, gateSelf, device);
@@ -371,16 +371,18 @@ Tensor transformerBlock(ComputePass& pass,
 
     auto xn2 =
         rmsNorm(pass, x1, layer.crossAttendNormGamma, config.rmsNormEpsilon, device);
-    auto crossOut = crossAttentionOutput(pass, config, layer, xn2, prompt, device);
+    auto crossOut = computeCrossAttentionOutput(pass, context, xn2, inputs.prompt);
     auto crossFlat = reshape(std::move(crossOut), {seqLen, embedDimC});
     auto crossProj =
         linear(pass, crossFlat, layer.crossAttnOutWeight, nullptr, device);
 
     auto x2 = add(pass, x1, crossProj, device);
 
-    auto x3 = applyLocalConditioning
-                  ? withLocalConditioning(pass, config, layer, std::move(x2), device)
-                  : std::move(x2);
+    auto x3 = std::move(x2);
+    if (inputs.applyLocalConditioning)
+    {
+        x3 = addLocalConditioning(pass, context, std::move(x3));
+    }
 
     auto xn3 = rmsNorm(pass, x3, layer.ffNormGamma, config.rmsNormEpsilon, device);
     auto xm3 = adaLNModulate(pass, xn3, {scaleFf, shiftFf}, device);
@@ -406,8 +408,10 @@ Prompt preparePrompt(ComputePass& pass,
     prompt.layers.reserve(weights.layers.size());
 
     for (const auto& layer: weights.layers)
-        prompt.layers.push_back(
-            promptKeysFor(pass, weights.config, layer, projected, device));
+    {
+        auto context = LayerContext {weights.config, layer, device};
+        prompt.layers.push_back(computePromptKeys(pass, context, projected));
+    }
 
     return prompt;
 }
@@ -430,14 +434,11 @@ Prompt preparePrompt(const Weights& weights,
 
 Tensor forward(ComputePass& pass,
                const Weights& weights,
-               const Tensor& latent,
-               float timestep,
-               float secondsTotal,
-               const Prompt& prompt,
-               Device& device,
-               const BlockObserver& afterBlock)
+               const PromptForwardInputs& inputs,
+               Device& device)
 {
     auto& config = weights.config;
+    auto& latent = inputs.latent;
     auto latentLength = latent.rows();
 
     auto pre = linear(pass, latent, weights.preprocessConvWeight, nullptr, device);
@@ -448,20 +449,17 @@ Tensor forward(ComputePass& pass,
     auto seq = concatRows(pass, {weights.memoryTokens, x0}, device);
 
     auto globalCondBase =
-        globalConditioning(pass, weights, timestep, secondsTotal, device);
+        globalConditioning(pass, weights, inputs.conditioning, device);
 
     for (auto layer = std::size_t {0}; layer < weights.layers.size(); ++layer)
     {
+        auto blockLayer = TransformerBlockLayer {
+            config, weights.layers[layer], weights.rotaryInvFreq};
         seq = transformerBlock(pass,
-                               config,
-                               weights.layers[layer],
-                               seq,
-                               weights.rotaryInvFreq,
-                               globalCondBase,
-                               prompt.layers[layer],
-                               false,
+                               blockLayer,
+                               {seq, globalCondBase, inputs.prompt.layers[layer]},
                                device);
-        afterBlock(pass, (int) layer, seq);
+        inputs.afterBlock(pass, (int) layer, seq);
     }
 
     auto latentOut =
@@ -477,13 +475,11 @@ Tensor forward(ComputePass& pass,
 
 Tensor forward(ComputePass& pass,
                const Weights& weights,
-               const Tensor& latent,
-               float timestep,
-               float secondsTotal,
-               const Tensor& crossAttnContext,
+               const ContextForwardInputs& inputs,
                Device& device)
 {
-    auto prompt = preparePrompt(pass, weights, crossAttnContext, device);
-    return forward(pass, weights, latent, timestep, secondsTotal, prompt, device);
+    auto prompt = preparePrompt(pass, weights, inputs.crossAttnContext, device);
+    return forward(
+        pass, weights, {inputs.latent, inputs.conditioning, prompt}, device);
 }
 } // namespace eacp::SA3DiT

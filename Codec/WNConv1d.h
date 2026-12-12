@@ -2,8 +2,8 @@
 
 #include <eacp/GPU/Codegen/ComputeProgram.h>
 #include <eacp/GPU/Device/Device.h>
-#include <eacp/ML/Loader/SafetensorsFile.h>
-#include <eacp/ML/Tensor/Tensor.h>
+#include <ML/Loader/SafetensorsFile.h>
+#include <ML/Tensor/Tensor.h>
 
 #include <string>
 #include <vector>

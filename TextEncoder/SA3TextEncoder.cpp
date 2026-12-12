@@ -1,8 +1,8 @@
 #include "SA3TextEncoder.h"
 
 #include <eacp/GPU/Codegen/ComputeProgram.h>
-#include <eacp/GPU/Codegen/KernelCache.h>
 #include <eacp/GPU/Frame/ComputePass.h>
+#include <ML/Kernels/KernelCache.h>
 
 #include <cstdint>
 
@@ -103,7 +103,7 @@ PromptEncoding SA3TextEncoderModel::encodePrompt(ComputePass& pass,
     auto hiddenSize = T5GemmaEncoder::hiddenSize;
     auto result = Tensor::uninitializedF32({maxLength, hiddenSize}, device);
 
-    auto& kernel = GPU::sharedKernel<PadRowSelectKernel>(device);
+    auto& kernel = ML::sharedKernel<PadRowSelectKernel>(device);
     kernel.encoded = encoded;
     kernel.paddingEmbedding = paddingEmbedding;
     kernel.output = result;

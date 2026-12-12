@@ -1,8 +1,8 @@
 #include "Ops.h"
 
-#include <eacp/GPU/Codegen/KernelCache.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Kernels/TensorOps.h>
+#include <ML/Kernels/KernelCache.h>
+#include <ML/Kernels/TensorOps.h>
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +20,23 @@ Float sigmoidOf(const Float& x)
 }
 
 constexpr auto twoPi = 6.283185307179586f;
+
+template <typename Kernel, typename ConfigureKernel>
+Tensor dispatchRowColKernel(ComputePass& pass,
+                            const Tensor& input,
+                            Device& device,
+                            ConfigureKernel&& configureKernel)
+{
+    auto result = Tensor::uninitializedF32(input.shape(), device);
+
+    auto& kernel = ML::sharedKernel<Kernel>(device);
+    kernel.input = input;
+    kernel.output = result;
+    configureKernel(kernel);
+    kernel.dispatch(pass, input.rows(), input.cols());
+
+    return result;
+}
 } // namespace
 
 AddBroadcastRowKernel::AddBroadcastRowKernel()
@@ -109,37 +126,35 @@ void ExpoFourierFeaturesKernel::define()
 }
 
 Tensor expoFourierFeatures(ComputePass& pass,
-                           float value,
-                           int dim,
-                           const FrequencyRange& frequencies,
+                           const FourierFeatureInput& input,
                            Device& device)
 {
-    auto result = Tensor::uninitializedF32({1, dim}, device);
+    auto result = Tensor::uninitializedF32({1, input.dim}, device);
 
-    auto& kernel = GPU::sharedKernel<ExpoFourierFeaturesKernel>(device);
+    auto& kernel = ML::sharedKernel<ExpoFourierFeaturesKernel>(device);
     kernel.output = result;
-    kernel.value = value;
-    kernel.logMinFreq = std::log(frequencies.minFreq);
-    kernel.logMaxFreq = std::log(frequencies.maxFreq);
-    kernel.dispatch(pass, dim / 2);
+    kernel.value = input.value;
+    kernel.logMinFreq = std::log(input.frequencies.minFreq);
+    kernel.logMaxFreq = std::log(input.frequencies.maxFreq);
+    kernel.dispatch(pass, input.dim / 2);
 
     return result;
 }
 
 Tensor addBroadcastRow(ComputePass& pass,
                        const Tensor& values,
-                       const Tensor& addend,
-                       int rowStart,
+                       const RowBroadcast& broadcast,
                        Device& device)
 {
     auto result = Tensor::uninitializedF32(values.shape(), device);
 
     copyRowsInto(pass, result, 0, values, device);
 
-    auto& addKernel = GPU::sharedKernel<AddBroadcastRowKernel>(device);
+    auto& addKernel = ML::sharedKernel<AddBroadcastRowKernel>(device);
     addKernel.values = result;
-    addKernel.addend = addend;
-    addKernel.dispatch(pass, rowStart, values.rows() - rowStart, values.cols());
+    addKernel.addend = broadcast.addend;
+    addKernel.dispatch(
+        pass, broadcast.rowStart, values.rows() - broadcast.rowStart, values.cols());
 
     return result;
 }
@@ -149,16 +164,16 @@ Tensor adaLNModulate(ComputePass& pass,
                      const ScaleAndShift& modulation,
                      Device& device)
 {
-    auto result = Tensor::uninitializedF32(input.shape(), device);
-
-    auto& kernel = GPU::sharedKernel<AdaLNModulateKernel>(device);
-    kernel.input = input;
-    kernel.scale = modulation.scale;
-    kernel.shift = modulation.shift;
-    kernel.output = result;
-    kernel.dispatch(pass, input.rows(), input.cols());
-
-    return result;
+    return dispatchRowColKernel<AdaLNModulateKernel>(pass,
+                                                     input,
+                                                     device,
+                                                     [&](AdaLNModulateKernel& kernel)
+                                                     {
+                                                         kernel.scale =
+                                                             modulation.scale;
+                                                         kernel.shift =
+                                                             modulation.shift;
+                                                     });
 }
 
 Tensor sigmoidGate(ComputePass& pass,
@@ -166,15 +181,8 @@ Tensor sigmoidGate(ComputePass& pass,
                    const BufferRange& gate,
                    Device& device)
 {
-    auto result = Tensor::uninitializedF32(input.shape(), device);
-
-    auto& kernel = GPU::sharedKernel<SigmoidGateKernel>(device);
-    kernel.input = input;
-    kernel.gate = gate;
-    kernel.output = result;
-    kernel.dispatch(pass, input.rows(), input.cols());
-
-    return result;
+    return dispatchRowColKernel<SigmoidGateKernel>(
+        pass, input, device, [&](SigmoidGateKernel& kernel) { kernel.gate = gate; });
 }
 
 Tensor squeezeTrailingUnitDim(Tensor input)

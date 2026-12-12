@@ -5,7 +5,7 @@
 #include <eacp/GPU/CommandBuffer/CommandBuffer.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Loader/SafetensorsFile.h>
+#include <ML/Loader/SafetensorsFile.h>
 #include <DiT/SA3DiT.h>
 #include <DiT/Weights.h>
 
@@ -69,13 +69,8 @@ auto tMediumSingleLayerMatchesGolden =
     {
         auto pass = commands.beginCompute();
         out = transformerBlock(pass,
-                               config,
-                               weights.layers[0],
-                               seqTensor,
-                               weights.rotaryInvFreq,
-                               globalCondTensor,
-                               contextTensor,
-                               false,
+                               {config, weights.layers[0], weights.rotaryInvFreq},
+                               {seqTensor, globalCondTensor, contextTensor},
                                device);
     }
 

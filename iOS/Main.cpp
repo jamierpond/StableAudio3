@@ -9,12 +9,14 @@
 #include <eacp/Graphics/Graphics.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
 #include <random>
 #include <sstream>
+#include <string_view>
 
 using namespace eacp;
 using namespace eacp::SA3App;
@@ -83,7 +85,7 @@ std::string describe(const SA3Pipeline::Request& request)
 // sets the prompt (underscores for spaces) and opens the Expert
 // panel with those values at launch and generates once the model is ready:
 // how the simulator run is driven, which has no way to tap.
-std::string spacedOut(std::string text)
+std::string replaceUnderscoresWithSpaces(std::string text)
 {
     std::replace(text.begin(), text.end(), '_', ' ');
     return text;
@@ -95,43 +97,84 @@ struct Autorun
     ExpertSettings expert;
 };
 
-std::optional<Autorun> autorunSettings()
+struct AutorunAssignment
 {
-    auto* text = std::getenv("SA3_AUTORUN");
+    std::string key;
+    std::string value;
+};
 
-    if (text == nullptr || *text == 0)
-        return {};
+using AutorunFieldSetter = void (*)(Autorun& run, const AutorunAssignment& field);
+
+struct AutorunField
+{
+    std::string_view key;
+    AutorunFieldSetter apply;
+};
+
+constexpr auto autorunFields = std::to_array<AutorunField>({
+    {"prompt",
+     [](Autorun& run, const AutorunAssignment& field)
+     { run.prompt = replaceUnderscoresWithSpaces(field.value); }},
+    {"steps",
+     [](Autorun& run, const AutorunAssignment& field)
+     { run.expert.samplerSteps = std::stoi(field.value); }},
+    {"seed",
+     [](Autorun& run, const AutorunAssignment& field)
+     { run.expert.seed = std::stoull(field.value); }},
+    {"seconds",
+     [](Autorun& run, const AutorunAssignment& field)
+     { run.expert.seconds = std::stof(field.value); }},
+    {"random",
+     [](Autorun& run, const AutorunAssignment& field)
+     { run.expert.randomSeed = field.value == "1"; }},
+    {"told",
+     [](Autorun& run, const AutorunAssignment& field)
+     {
+         run.expert.conditioningMatchesLength = false;
+         run.expert.conditioningSeconds = std::stof(field.value);
+     }},
+});
+
+std::optional<AutorunAssignment> parseAutorunWord(std::string_view word)
+{
+    auto equals = word.find('=');
+
+    if (equals == std::string_view::npos)
+        return std::nullopt;
+
+    return AutorunAssignment {
+        .key = std::string {word.substr(0, equals)},
+        .value = std::string {word.substr(equals + 1)},
+    };
+}
+
+void applyAutorunAssignment(Autorun& run, const AutorunAssignment& assignment)
+{
+    for (const auto& field: autorunFields)
+    {
+        if (field.key == assignment.key)
+        {
+            field.apply(run, assignment);
+            return;
+        }
+    }
+}
+
+std::optional<Autorun> readAutorunSettings()
+{
+    const auto* environmentText = std::getenv("SA3_AUTORUN");
+
+    if (environmentText == nullptr || *environmentText == '\0')
+        return std::nullopt;
 
     auto run = Autorun {};
-    auto& settings = run.expert;
-    auto words = std::istringstream {text};
+    auto words = std::istringstream {environmentText};
     auto word = std::string {};
 
     while (words >> word)
     {
-        auto equals = word.find('=');
-
-        if (equals == std::string::npos)
-            continue;
-
-        auto key = word.substr(0, equals);
-        auto value = word.substr(equals + 1);
-
-        if (key == "prompt")
-            run.prompt = spacedOut(value);
-        else if (key == "steps")
-            settings.samplerSteps = std::stoi(value);
-        else if (key == "seed")
-            settings.seed = std::stoull(value);
-        else if (key == "seconds")
-            settings.seconds = std::stof(value);
-        else if (key == "random")
-            settings.randomSeed = value == "1";
-        else if (key == "told")
-        {
-            settings.conditioningMatchesLength = false;
-            settings.conditioningSeconds = std::stof(value);
-        }
+        if (auto assignment = parseAutorunWord(word); assignment.has_value())
+            applyAutorunAssignment(run, *assignment);
     }
 
     return run;
@@ -446,7 +489,7 @@ struct StableAudioApp
     FilePath wav;
     Status latest;
     bool wasEverReady = false;
-    std::optional<Autorun> autorun = autorunSettings();
+    std::optional<Autorun> autorun = readAutorunSettings();
     Clock::time_point started = Clock::now();
 
     Generator generator;

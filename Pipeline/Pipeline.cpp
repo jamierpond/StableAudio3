@@ -2,6 +2,7 @@
 
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
+#include <ML/Tensor/StorageReuse.h>
 #include <TextEncoder/Tokenizer/BpeTokenizer.h>
 
 #include <chrono>
@@ -104,6 +105,9 @@ std::unique_ptr<Model> load(const CheckpointFiles& files,
 SA3Codec::StereoWaveform
     generate(Model& model, const Request& request, Device& device)
 {
+    constexpr auto generationScratchBudgetBytes = 8ll * 1024 * 1024 * 1024;
+    auto storageReuse = StorageReuse {device, generationScratchBudgetBytes};
+
     auto& textEncoder = model.textEncoder;
     auto& weights = model.weights;
 
@@ -119,6 +123,7 @@ SA3Codec::StereoWaveform
     }
 
     promptCommands.commit();
+    StorageReuse::recycle(device);
     if (request.releaseAsItGoes)
         textEncoder.reset();
     std::printf("Prompt encoding took %.2fs\n", secondsSince(start));
@@ -139,9 +144,9 @@ SA3Codec::StereoWaveform
 
     auto latent = SA3Sampler::pingpongSample(
         *weights,
-        promptEncoding->embeddings,
-        latentLength,
-        request.secondsTotal(),
+        {.crossAttnContext = promptEncoding->embeddings,
+         .latentLength = latentLength,
+         .secondsTotal = request.secondsTotal()},
         {.steps = request.samplerSteps,
          .noiseSource = SA3Sampler::randomNoiseSource(request.seed),
          .onStep = request.onStep,

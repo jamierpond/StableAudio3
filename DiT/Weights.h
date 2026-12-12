@@ -1,8 +1,8 @@
 #pragma once
 
 #include <eacp/GPU/Device/Device.h>
-#include <eacp/ML/Loader/SafetensorsFile.h>
-#include <eacp/ML/Tensor/Tensor.h>
+#include <ML/Loader/SafetensorsFile.h>
+#include <ML/Tensor/Tensor.h>
 
 #include <vector>
 
@@ -101,4 +101,4 @@ struct Weights
 Weights loadWeights(const ML::SafetensorsFile& file,
                     const DiTConfig& config = DiTConfig::smallMusic(),
                     GPU::Device& device = GPU::Device::shared());
-}
+} // namespace eacp::SA3DiT

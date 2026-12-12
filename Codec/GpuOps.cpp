@@ -1,7 +1,7 @@
 #include "GpuOps.h"
 
-#include <eacp/GPU/Codegen/KernelCache.h>
 #include <eacp/GPU/Frame/ComputePass.h>
+#include <ML/Kernels/KernelCache.h>
 
 namespace eacp::SA3Codec
 {
@@ -15,10 +15,11 @@ class FoldWithNewTokensKernel final : public ComputeProgram
 public:
     FoldWithNewTokensKernel() { compile(); }
 
-    void dispatch(ComputePass& pass, int outputRows, int columns)
+    void dispatch(ComputePass& pass, const Tensor& destination)
     {
-        columnCount = (std::uint32_t) columns;
-        pass.dispatch(*this, columns, outputRows);
+        auto columns = (std::uint32_t) destination.cols();
+        columnCount = columns;
+        pass.dispatch(*this, destination.cols(), destination.rows());
     }
 
     Uniform<InputBuffer> input;
@@ -65,10 +66,11 @@ class UnfoldLastSegmentKernel final : public ComputeProgram
 public:
     UnfoldLastSegmentKernel() { compile(); }
 
-    void dispatch(ComputePass& pass, int outputRows, int columns)
+    void dispatch(ComputePass& pass, const Tensor& destination)
     {
-        columnCount = (std::uint32_t) columns;
-        pass.dispatch(*this, columns, outputRows);
+        auto columns = (std::uint32_t) destination.cols();
+        columnCount = columns;
+        pass.dispatch(*this, destination.cols(), destination.rows());
     }
 
     Uniform<InputBuffer> input;
@@ -101,12 +103,16 @@ class Conv1dUnfoldKernel final : public ComputeProgram
 public:
     Conv1dUnfoldKernel() { compile(); }
 
-    void dispatch(ComputePass& pass, int rows, int channels, int kernel)
+    void
+        dispatch(ComputePass& pass, const Tensor& source, const Conv1dWindow& window)
     {
-        rowCount = (std::uint32_t) rows;
-        channelCount = (std::uint32_t) channels;
-        kernelSize = (std::uint32_t) kernel;
-        pass.dispatch(*this, channels * kernel, rows);
+        auto rows = (std::uint32_t) source.rows();
+        auto channels = (std::uint32_t) window.inChannels;
+        auto kernel = (std::uint32_t) window.kernelSize;
+        rowCount = rows;
+        channelCount = channels;
+        kernelSize = kernel;
+        pass.dispatch(*this, window.inChannels * window.kernelSize, source.rows());
     }
 
     Uniform<InputBuffer> input;
@@ -141,67 +147,76 @@ private:
 
 Tensor foldWithNewTokens(ComputePass& pass,
                          const Tensor& input,
-                         int inputSegSize,
-                         int outputSegSize,
-                         const Tensor& newTokens,
+                         const TokenFold& fold,
                          Device& device)
 {
-    auto subChunkSize = inputSegSize + outputSegSize;
-    auto numGroups = input.rows() / inputSegSize;
+    auto subChunkRows = fold.inputSegmentSize + fold.outputSegmentSize;
+    auto groupCount = input.rows() / fold.inputSegmentSize;
     auto columns = input.cols();
 
     auto result =
-        Tensor::uninitializedF32({numGroups * subChunkSize, columns}, device);
+        Tensor::uninitializedF32({groupCount * subChunkRows, columns}, device);
 
-    auto& kernel = GPU::sharedKernel<FoldWithNewTokensKernel>(device);
+    auto inputSegmentRows = (std::uint32_t) fold.inputSegmentSize;
+    auto subChunkRowCount = (std::uint32_t) subChunkRows;
+    auto sourceRowCount = (std::uint32_t) input.rows();
+
+    auto& kernel = ML::sharedKernel<FoldWithNewTokensKernel>(device);
     kernel.input = input;
-    kernel.newTokens = newTokens;
+    kernel.newTokens = fold.newTokens;
     kernel.output = result;
-    kernel.inputSegSize = (std::uint32_t) inputSegSize;
-    kernel.subChunkSize = (std::uint32_t) subChunkSize;
-    kernel.inputRowCount = (std::uint32_t) input.rows();
-    kernel.dispatch(pass, numGroups * subChunkSize, columns);
+    kernel.inputSegSize = inputSegmentRows;
+    kernel.subChunkSize = subChunkRowCount;
+    kernel.inputRowCount = sourceRowCount;
+    kernel.dispatch(pass, result);
 
     return result;
 }
 
 Tensor unfoldLastSegment(ComputePass& pass,
                          const Tensor& input,
-                         int subChunkSize,
-                         int outputSegSize,
+                         const TrailingSegmentUnfold& unfold,
                          Device& device)
 {
-    auto numGroups = input.rows() / subChunkSize;
+    auto groupCount = input.rows() / unfold.subChunkSize;
     auto columns = input.cols();
 
-    auto result =
-        Tensor::uninitializedF32({numGroups * outputSegSize, columns}, device);
+    auto result = Tensor::uninitializedF32(
+        {groupCount * unfold.outputSegmentSize, columns}, device);
 
-    auto& kernel = GPU::sharedKernel<UnfoldLastSegmentKernel>(device);
+    auto subChunkRows = (std::uint32_t) unfold.subChunkSize;
+    auto outputSegmentRows = (std::uint32_t) unfold.outputSegmentSize;
+    auto trailingOffset =
+        (std::uint32_t) (unfold.subChunkSize - unfold.outputSegmentSize);
+
+    auto& kernel = ML::sharedKernel<UnfoldLastSegmentKernel>(device);
     kernel.input = input;
     kernel.output = result;
-    kernel.subChunkSize = (std::uint32_t) subChunkSize;
-    kernel.outputSegSize = (std::uint32_t) outputSegSize;
-    kernel.startLocal = (std::uint32_t) (subChunkSize - outputSegSize);
-    kernel.dispatch(pass, numGroups * outputSegSize, columns);
+    kernel.subChunkSize = subChunkRows;
+    kernel.outputSegSize = outputSegmentRows;
+    kernel.startLocal = trailingOffset;
+    kernel.dispatch(pass, result);
 
     return result;
 }
 
 Tensor conv1dUnfoldGpu(ComputePass& pass,
                        const Tensor& input,
-                       int inChannels,
-                       int kernelSize,
+                       const Conv1dWindow& window,
                        Device& device)
 {
+    constexpr auto symmetricPaddingDivisor = 2;
     auto rows = input.rows();
-    auto result = Tensor::uninitializedF32({rows, inChannels * kernelSize}, device);
+    auto unfoldedColumns = window.inChannels * window.kernelSize;
+    auto result = Tensor::uninitializedF32({rows, unfoldedColumns}, device);
+    auto paddingRows =
+        (std::uint32_t) ((window.kernelSize - 1) / symmetricPaddingDivisor);
 
-    auto& kernel = GPU::sharedKernel<Conv1dUnfoldKernel>(device);
+    auto& kernel = ML::sharedKernel<Conv1dUnfoldKernel>(device);
     kernel.input = input;
     kernel.output = result;
-    kernel.padding = (std::uint32_t) ((kernelSize - 1) / 2);
-    kernel.dispatch(pass, rows, inChannels, kernelSize);
+    kernel.padding = paddingRows;
+    kernel.dispatch(pass, input, window);
 
     return result;
 }

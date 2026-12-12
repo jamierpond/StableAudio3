@@ -1,7 +1,7 @@
 #pragma once
 
 #include <eacp/GPU/Codegen/ComputeProgram.h>
-#include <eacp/ML/Tensor/Tensor.h>
+#include <ML/Tensor/Tensor.h>
 
 namespace eacp::SA3TextEncoder
 {
@@ -36,6 +36,14 @@ private:
     void define() override;
 };
 
+struct GemmaAttentionInputs
+{
+    const ML::Tensor& query;
+    const ML::Tensor& key;
+    const ML::Tensor& value;
+    const ML::Tensor& additiveMask;
+};
+
 struct GemmaAttentionSettings
 {
     int heads = 0;
@@ -45,10 +53,7 @@ struct GemmaAttentionSettings
 };
 
 ML::Tensor gemmaSelfAttention(GPU::ComputePass& pass,
-                              const ML::Tensor& query,
-                              const ML::Tensor& key,
-                              const ML::Tensor& value,
-                              const ML::Tensor& additiveMask,
+                              const GemmaAttentionInputs& inputs,
                               const GemmaAttentionSettings& settings,
                               GPU::Device& device = GPU::Device::shared());
 } // namespace eacp::SA3TextEncoder

@@ -2,7 +2,7 @@ add_library(eacp-sa3-loader STATIC)
 
 target_include_directories(eacp-sa3-loader PUBLIC ${CMAKE_CURRENT_LIST_DIR}/..)
 
-target_link_libraries(eacp-sa3-loader PUBLIC eacp-ml-kernels Miro)
+target_link_libraries(eacp-sa3-loader PUBLIC eacp-sa3-ml Miro)
 
 target_sources(eacp-sa3-loader PRIVATE
         SafetensorsReflector.cpp)

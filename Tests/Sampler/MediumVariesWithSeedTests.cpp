@@ -3,7 +3,7 @@
 
 #include <eacp/Core/Utils/FilePath.h>
 #include <eacp/GPU/Device/Device.h>
-#include <eacp/ML/Loader/SafetensorsFile.h>
+#include <ML/Loader/SafetensorsFile.h>
 #include <DiT/SA3DiT.h>
 #include <DiT/Weights.h>
 #include <Sampler/Sampler.h>
@@ -76,14 +76,18 @@ auto tMediumVariesWithSeed = test("SA3Sampler/mediumFullLoopVariesWithSeed") = [
     auto contextTensor = Tensor::fromHostF32(
         contextValues.data(), {contextLen, condTokenDimC}, device);
 
+    constexpr auto sampleSeconds = 8.f;
+    constexpr auto samplerSteps = 8;
+
     auto runFullLoop = [&](std::uint64_t seed)
     {
-        return pingpongSample(weights,
-                              contextTensor,
-                              latentLength,
-                              8.f,
-                              {.steps = 8, .noiseSource = randomNoiseSource(seed)},
-                              device)
+        return pingpongSample(
+                   weights,
+                   {.crossAttnContext = contextTensor,
+                    .latentLength = latentLength,
+                    .secondsTotal = sampleSeconds},
+                   {.steps = samplerSteps, .noiseSource = randomNoiseSource(seed)},
+                   device)
             .toHostF32();
     };
 

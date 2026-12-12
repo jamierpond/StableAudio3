@@ -1,7 +1,7 @@
 #pragma once
 
-#include <eacp/ML/Loader/SafetensorsFile.h>
-#include <eacp/ML/Tensor/Tensor.h>
+#include <ML/Loader/SafetensorsFile.h>
+#include <ML/Tensor/Tensor.h>
 
 #include <Miro/Reflect.h>
 

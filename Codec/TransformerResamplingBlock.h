@@ -6,7 +6,7 @@
 
 #include <eacp/GPU/Codegen/ComputeProgram.h>
 #include <eacp/GPU/Device/Device.h>
-#include <eacp/ML/Tensor/Tensor.h>
+#include <ML/Tensor/Tensor.h>
 
 #include <vector>
 

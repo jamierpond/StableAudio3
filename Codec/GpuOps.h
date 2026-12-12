@@ -1,31 +1,43 @@
 #pragma once
 
 #include <eacp/GPU/Codegen/ComputeProgram.h>
-#include <eacp/GPU/Codegen/KernelCache.h>
 #include <eacp/GPU/Device/Device.h>
-#include <eacp/ML/Tensor/Tensor.h>
-
-#include <vector>
+#include <ML/Tensor/Tensor.h>
 
 namespace eacp::SA3Codec
 {
+struct TokenFold
+{
+    int inputSegmentSize = 0;
+    int outputSegmentSize = 0;
+    const ML::Tensor& newTokens;
+};
+
+struct TrailingSegmentUnfold
+{
+    int subChunkSize = 0;
+    int outputSegmentSize = 0;
+};
+
+struct Conv1dWindow
+{
+    int inChannels = 0;
+    int kernelSize = 0;
+};
+
 ML::Tensor foldWithNewTokens(GPU::ComputePass& pass,
                              const ML::Tensor& input,
-                             int inputSegSize,
-                             int outputSegSize,
-                             const ML::Tensor& newTokens,
+                             const TokenFold& fold,
                              GPU::Device& device = GPU::Device::shared());
 
 ML::Tensor unfoldLastSegment(GPU::ComputePass& pass,
                              const ML::Tensor& input,
-                             int subChunkSize,
-                             int outputSegSize,
+                             const TrailingSegmentUnfold& unfold,
                              GPU::Device& device = GPU::Device::shared());
 
 ML::Tensor conv1dUnfoldGpu(GPU::ComputePass& pass,
                            const ML::Tensor& input,
-                           int inChannels,
-                           int kernelSize,
+                           const Conv1dWindow& window,
                            GPU::Device& device = GPU::Device::shared());
 
 // Every kernel this file builds, handed over for the shader golden corpus.

@@ -3,10 +3,9 @@
 #include "GpuOps.h"
 #include "HostMatrix.h"
 
-#include <eacp/GPU/Codegen/KernelCache.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Kernels/Linear.h>
-#include <eacp/ML/Kernels/TensorOps.h>
+#include <ML/Kernels/Linear.h>
+#include <ML/Kernels/TensorOps.h>
 
 #include <optional>
 
@@ -17,13 +16,18 @@ using namespace eacp::ML;
 
 namespace
 {
+struct WeightKeyPrefix
+{
+    std::string name;
+};
+
 DynamicTanhWeights loadDynamicTanh(const SafetensorsFile& file,
-                                   const std::string& prefix,
+                                   const WeightKeyPrefix& prefix,
                                    Device& device)
 {
-    return DynamicTanhWeights {.gamma = file.loadF32(prefix + ".gamma", device),
-                               .beta = file.loadF32(prefix + ".beta", device),
-                               .alpha = file.loadScalar(prefix + ".alpha")};
+    return DynamicTanhWeights {.gamma = file.loadF32(prefix.name + ".gamma", device),
+                               .beta = file.loadF32(prefix.name + ".beta", device),
+                               .alpha = file.loadScalar(prefix.name + ".alpha")};
 }
 
 struct CodecBlockShape
@@ -34,156 +38,150 @@ struct CodecBlockShape
 };
 
 CodecBlockWeights loadCodecBlockWeights(const SafetensorsFile& file,
-                                        const std::string& prefix,
+                                        const WeightKeyPrefix& prefix,
                                         const CodecBlockShape& shape,
                                         Device& device)
 {
     return CodecBlockWeights {
-        .preNorm = loadDynamicTanh(file, prefix + ".pre_norm", device),
-        .qkvWeight = file.loadF32(prefix + ".self_attn.to_qkv.weight", device),
-        .toOutWeight = file.loadF32(prefix + ".self_attn.to_out.weight", device),
-        .qNorm = loadDynamicTanh(file, prefix + ".self_attn.q_norm", device),
-        .kNorm = loadDynamicTanh(file, prefix + ".self_attn.k_norm", device),
-        .invFreq = file.loadF32(prefix + ".rope.inv_freq", device),
-        .ffNorm = loadDynamicTanh(file, prefix + ".ff_norm", device),
-        .ff0Weight = file.loadF32(prefix + ".ff.ff.0.proj.weight", device),
-        .ff0Bias = file.loadF32(prefix + ".ff.ff.0.proj.bias", device),
-        .ff2Weight = file.loadF32(prefix + ".ff.ff.2.weight", device),
-        .ff2Bias = file.loadF32(prefix + ".ff.ff.2.bias", device),
+        .preNorm = loadDynamicTanh(file, {prefix.name + ".pre_norm"}, device),
+        .qkvWeight = file.loadF32(prefix.name + ".self_attn.to_qkv.weight", device),
+        .toOutWeight =
+            file.loadF32(prefix.name + ".self_attn.to_out.weight", device),
+        .qNorm = loadDynamicTanh(file, {prefix.name + ".self_attn.q_norm"}, device),
+        .kNorm = loadDynamicTanh(file, {prefix.name + ".self_attn.k_norm"}, device),
+        .invFreq = file.loadF32(prefix.name + ".rope.inv_freq", device),
+        .ffNorm = loadDynamicTanh(file, {prefix.name + ".ff_norm"}, device),
+        .ff0Weight = file.loadF32(prefix.name + ".ff.ff.0.proj.weight", device),
+        .ff0Bias = file.loadF32(prefix.name + ".ff.ff.0.proj.bias", device),
+        .ff2Weight = file.loadF32(prefix.name + ".ff.ff.2.weight", device),
+        .ff2Bias = file.loadF32(prefix.name + ".ff.ff.2.bias", device),
         .heads = shape.heads,
         .headDim = shape.headDim,
         .useSinusoidalGate = shape.useSinusoidalGate,
     };
 }
 
-struct ResamplingBlockShape
+struct ResamplingBlockSpec
 {
+    CodecConfig config;
     bool isEncoder = true;
     int inChannels = 0;
     int outChannels = 0;
-    bool mappingConvKernelThree = false;
+    int mappingKernelSize = 1;
 };
 
-ResamplingBlockWeights loadResamplingBlock(const SafetensorsFile& file,
-                                           const std::string& prefix,
-                                           const ResamplingBlockShape& shape,
-                                           const CodecConfig& config,
-                                           Device& device)
+ResamplingBlockSpec makeEncoderBlockSpec(const CodecConfig& config)
 {
+    constexpr auto encoderMappingKernelSize = 1;
+    return ResamplingBlockSpec {
+        .config = config,
+        .isEncoder = true,
+        .inChannels = config.patchChannels,
+        .outChannels = config.transformerDim,
+        .mappingKernelSize = encoderMappingKernelSize,
+    };
+}
+
+ResamplingBlockSpec makeDecoderBlockSpec(const CodecConfig& config)
+{
+    return ResamplingBlockSpec {
+        .config = config,
+        .isEncoder = false,
+        .inChannels = config.transformerDim,
+        .outChannels = config.patchChannels,
+        .mappingKernelSize = config.decoderMappingKernelSize,
+    };
+}
+
+std::vector<CodecBlockWeights> loadCodecBlockLayers(const SafetensorsFile& file,
+                                                    const WeightKeyPrefix& prefix,
+                                                    const ResamplingBlockSpec& spec,
+                                                    Device& device)
+{
+    const auto& config = spec.config;
+    auto layerTotal = (std::size_t) config.transformerDepth;
     auto layers = std::vector<CodecBlockWeights> {};
-    layers.reserve((std::size_t) config.transformerDepth);
+    layers.reserve(layerTotal);
 
     for (auto i = 0; i < config.transformerDepth; ++i)
     {
         auto useSinusoidalGate =
-            !shape.isEncoder
+            !spec.isEncoder
             && (config.transformerDepth - i) < config.decoderSinusoidalBlockCount;
 
-        layers.push_back(
-            loadCodecBlockWeights(file,
-                                  prefix + ".transformers." + std::to_string(i),
-                                  {.heads = config.heads(),
-                                   .headDim = config.dimHeads,
-                                   .useSinusoidalGate = useSinusoidalGate},
-                                  device));
+        layers.push_back(loadCodecBlockWeights(
+            file,
+            {prefix.name + ".transformers." + std::to_string(i)},
+            {.heads = config.heads(),
+             .headDim = config.dimHeads,
+             .useSinusoidalGate = useSinusoidalGate},
+            device));
     }
 
+    return layers;
+}
+
+ResamplingBlockWeights loadResamplingBlock(const SafetensorsFile& file,
+                                           const WeightKeyPrefix& prefix,
+                                           const ResamplingBlockSpec& spec,
+                                           Device& device)
+{
+    const auto& config = spec.config;
     return ResamplingBlockWeights {
-        .isEncoder = shape.isEncoder,
-        .inChannels = shape.inChannels,
-        .outChannels = shape.outChannels,
+        .isEncoder = spec.isEncoder,
+        .inChannels = spec.inChannels,
+        .outChannels = spec.outChannels,
         .stride = config.stride,
         .chunkSize = config.chunkSize,
         .transformerDepth = config.transformerDepth,
         .attentionMode = config.attentionMode,
         .slidingWindowRadiusChunks = config.slidingWindowRadiusChunks,
         .mapping = loadWNConv1d(file,
-                                prefix + ".mapping",
-                                {.inChannels = shape.inChannels,
-                                 .outChannels = shape.outChannels,
-                                 .kernelSize = shape.mappingConvKernelThree ? 3 : 1,
+                                prefix.name + ".mapping",
+                                {.inChannels = spec.inChannels,
+                                 .outChannels = spec.outChannels,
+                                 .kernelSize = spec.mappingKernelSize,
                                  .hasBias = true},
                                 device),
-        .newTokens = reshape(file.loadF32(prefix + ".new_tokens", device),
+        .newTokens = reshape(file.loadF32(prefix.name + ".new_tokens", device),
                              {config.transformerDim}),
-        .layers = std::move(layers),
+        .layers = loadCodecBlockLayers(file, prefix, spec, device),
     };
 }
-} // namespace
 
-SameCodec::SameCodec(ResamplingBlockWeights encoderBlockToUse,
-                     Tensor encoderProjectionWeightToUse,
-                     Tensor encoderProjectionBiasToUse,
-                     SameDecoder decoderToUse)
-    : encoderBlock(std::move(encoderBlockToUse))
-    , encoderProjectionWeight(std::move(encoderProjectionWeightToUse))
-    , encoderProjectionBias(std::move(encoderProjectionBiasToUse))
-    , decoder(std::move(decoderToUse))
+SameEncoder loadSameEncoder(const SafetensorsFile& file,
+                            const CodecConfig& config,
+                            const WeightKeyPrefix& rootPrefix,
+                            Device& device)
 {
-}
-
-namespace
-{
-std::string joinedName(const std::string& prefix, const std::string& suffix)
-{
-    return prefix.empty() ? suffix : prefix + "." + suffix;
-}
-
-ResamplingBlockWeights loadDecoderBlock(const SafetensorsFile& file,
-                                        const CodecConfig& config,
-                                        const std::string& prefix,
-                                        Device& device)
-{
-    return loadResamplingBlock(
-        file,
-        joinedName(prefix, "decoder.layers.3"),
-        {.isEncoder = false,
-         .inChannels = config.transformerDim,
-         .outChannels = config.patchChannels,
-         .mappingConvKernelThree = config.decoderMappingKernelSize == 3},
-        config,
-        device);
+    return SameEncoder {
+        .encoderBlock = loadResamplingBlock(file,
+                                            {rootPrefix.name + "encoder.layers.0"},
+                                            makeEncoderBlockSpec(config),
+                                            device),
+        .encoderProjectionWeight =
+            file.loadF32(rootPrefix.name + "encoder.layers.2.weight", device),
+        .encoderProjectionBias =
+            file.loadF32(rootPrefix.name + "encoder.layers.2.bias", device),
+    };
 }
 
 SoftNormBottleneckWeights loadBottleneck(const SafetensorsFile& file,
-                                         const std::string& prefix,
+                                         const WeightKeyPrefix& rootPrefix,
                                          Device& device)
 {
     return SoftNormBottleneckWeights {
         .scalingFactor =
-            file.loadF32(joinedName(prefix, "bottleneck.scaling_factor"), device),
-        .bias = file.loadF32(joinedName(prefix, "bottleneck.bias"), device),
-        .runningStd = file.loadScalar(joinedName(prefix, "bottleneck.running_std")),
+            file.loadF32(rootPrefix.name + "bottleneck.scaling_factor", device),
+        .bias = file.loadF32(rootPrefix.name + "bottleneck.bias", device),
+        .runningStd = file.loadScalar(rootPrefix.name + "bottleneck.running_std"),
     };
 }
 } // namespace
 
-SameCodec SameCodec::loadFromSafetensors(const SafetensorsFile& file,
-                                         const CodecConfig& config,
-                                         const std::string& prefix,
-                                         Device& device)
-{
-    auto join = [&prefix](const std::string& suffix)
-    { return joinedName(prefix, suffix); };
-
-    auto encoderBlock = loadResamplingBlock(file,
-                                            join("encoder.layers.0"),
-                                            {.isEncoder = true,
-                                             .inChannels = config.patchChannels,
-                                             .outChannels = config.transformerDim,
-                                             .mappingConvKernelThree = false},
-                                            config,
-                                            device);
-
-    auto decoder = SameDecoder::loadFromSafetensors(file, config, prefix, device);
-
-    return SameCodec {std::move(encoderBlock),
-                      file.loadF32(join("encoder.layers.2.weight"), device),
-                      file.loadF32(join("encoder.layers.2.bias"), device),
-                      std::move(decoder)};
-}
-
-Tensor SameCodec::encode(const StereoWaveform& waveform, Device& device) const
+Tensor SameEncoder::encode(const StereoWaveform& waveform,
+                           const SoftNormBottleneckWeights& bottleneck,
+                           Device& device) const
 {
     auto patched = patchedPretransformEncode(waveform);
     auto patchedTensor = Tensor::fromHostF32(
@@ -201,12 +199,30 @@ Tensor SameCodec::encode(const StereoWaveform& waveform, Device& device) const
         auto projected = linear(
             pass, folded, encoderProjectionWeight, &encoderProjectionBias, device);
 
-        result =
-            softNormBottleneckEncode(pass, projected, decoder.bottleneck, device);
+        result = softNormBottleneckEncode(pass, projected, bottleneck, device);
     }
     commands.commit();
 
     return std::move(*result);
+}
+
+SameCodec SameCodec::loadFromSafetensors(const SafetensorsFile& file,
+                                         const CodecConfig& config,
+                                         const std::string& prefix,
+                                         Device& device)
+{
+    auto rootPrefix =
+        WeightKeyPrefix {prefix.empty() ? std::string {} : prefix + "."};
+
+    return SameCodec {
+        .encoder = loadSameEncoder(file, config, rootPrefix, device),
+        .decoder = SameDecoder::loadFromSafetensors(file, config, prefix, device),
+    };
+}
+
+Tensor SameCodec::encode(const StereoWaveform& waveform, Device& device) const
+{
+    return encoder.encode(waveform, decoder.bottleneck, device);
 }
 
 StereoWaveform
@@ -220,15 +236,19 @@ SameDecoder SameDecoder::loadFromSafetensors(const SafetensorsFile& file,
                                              const std::string& prefix,
                                              Device& device)
 {
-    auto join = [&prefix](const std::string& suffix)
-    { return joinedName(prefix, suffix); };
+    auto rootPrefix =
+        WeightKeyPrefix {prefix.empty() ? std::string {} : prefix + "."};
 
     return SameDecoder {
-        .decoderBlock = loadDecoderBlock(file, config, prefix, device),
+        .decoderBlock = loadResamplingBlock(file,
+                                            {rootPrefix.name + "decoder.layers.3"},
+                                            makeDecoderBlockSpec(config),
+                                            device),
         .decoderProjectionWeight =
-            file.loadF32(join("decoder.layers.1.weight"), device),
-        .decoderProjectionBias = file.loadF32(join("decoder.layers.1.bias"), device),
-        .bottleneck = loadBottleneck(file, prefix, device),
+            file.loadF32(rootPrefix.name + "decoder.layers.1.weight", device),
+        .decoderProjectionBias =
+            file.loadF32(rootPrefix.name + "decoder.layers.1.bias", device),
+        .bottleneck = loadBottleneck(file, rootPrefix, device),
     };
 }
 

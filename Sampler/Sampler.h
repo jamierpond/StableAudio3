@@ -42,6 +42,19 @@ using ModelForward =
 
 NoiseSource randomNoiseSource(std::uint64_t seed);
 
+struct LatentShape
+{
+    int rows = 0;
+    int columns = 0;
+};
+
+struct SampleConditioning
+{
+    const ML::Tensor& crossAttnContext;
+    int latentLength = 0;
+    float secondsTotal = 0.f;
+};
+
 struct SamplingSettings
 {
     int steps = 0;
@@ -51,15 +64,12 @@ struct SamplingSettings
 };
 
 ML::Tensor pingpongSampleWithModel(const ModelForward& model,
-                                   int latentRows,
-                                   int latentColumns,
+                                   LatentShape shape,
                                    const SamplingSettings& settings,
                                    GPU::Device& device = GPU::Device::shared());
 
 ML::Tensor pingpongSample(const SA3DiT::Weights& weights,
-                          const ML::Tensor& crossAttnContext,
-                          int latentLength,
-                          float secondsTotal,
+                          const SampleConditioning& conditioning,
                           const SamplingSettings& settings,
                           GPU::Device& device = GPU::Device::shared());
 

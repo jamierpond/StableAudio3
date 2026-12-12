@@ -13,6 +13,7 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/CMake")
 
 find_package(Miro REQUIRED)
+find_package(TamberTokenizers REQUIRED)
 find_package(eacp REQUIRED)
 eacp_default_setup()
 
@@ -25,6 +26,7 @@ endif ()
 
 enable_testing()
 
+add_subdirectory(ML)
 add_subdirectory(Loader)
 add_subdirectory(TextEncoder)
 add_subdirectory(Codec)

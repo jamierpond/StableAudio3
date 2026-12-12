@@ -41,7 +41,7 @@ auto tExpoFourierFeaturesConstantFrequency =
 
     {
         auto pass = commands.beginCompute();
-        features = expoFourierFeatures(pass, 0.25f, 2, {1.0f, 1.0f}, device);
+        features = expoFourierFeatures(pass, {0.25f, 2, {1.0f, 1.0f}}, device);
     }
 
     commands.commit();
@@ -62,7 +62,7 @@ auto tExpoFourierFeaturesZeroValue =
 
     {
         auto pass = commands.beginCompute();
-        features = expoFourierFeatures(pass, 0.f, 4, {0.5f, 10000.f}, device);
+        features = expoFourierFeatures(pass, {0.f, 4, {0.5f, 10000.f}}, device);
     }
 
     commands.commit();
@@ -140,7 +140,7 @@ auto tAddBroadcastRow = test("SA3DiT/addBroadcastRowSkipsRowsBeforeStart") = []
 
     {
         auto pass = commands.beginCompute();
-        result = addBroadcastRow(pass, x, addend, 1, device);
+        result = addBroadcastRow(pass, x, {addend, 1}, device);
     }
 
     commands.commit();

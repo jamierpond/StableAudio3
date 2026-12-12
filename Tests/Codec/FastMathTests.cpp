@@ -1,8 +1,8 @@
 #include <eacp/GPU/CommandBuffer/CommandBuffer.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Kernels/Norm.h>
-#include <eacp/ML/Tensor/Tensor.h>
+#include <ML/Kernels/Norm.h>
+#include <ML/Tensor/Tensor.h>
 #include <Codec/GpuOps.h>
 #include <Codec/HostMatrix.h>
 #include <Codec/TransformerResamplingBlock.h>
@@ -163,7 +163,15 @@ auto tFoldWithNewTokensEncoderDirection =
         device,
         {input, newTokens},
         [](ComputePass& pass, const std::vector<Tensor>& tensors)
-        { return foldWithNewTokens(pass, tensors[0], 2, 1, tensors[1]); });
+        {
+            constexpr auto encoderInputSegment = 2;
+            constexpr auto encoderOutputSegment = 1;
+            return foldWithNewTokens(pass,
+                                     tensors[0],
+                                     {.inputSegmentSize = encoderInputSegment,
+                                      .outputSegmentSize = encoderOutputSegment,
+                                      .newTokens = tensors[1]});
+        });
 
     check(folded.rows == 6);
     check(folded.cols == 2);
@@ -191,7 +199,15 @@ auto tFoldWithNewTokensDecoderDirection =
         device,
         {input, newTokens},
         [](ComputePass& pass, const std::vector<Tensor>& tensors)
-        { return foldWithNewTokens(pass, tensors[0], 1, 2, tensors[1]); });
+        {
+            constexpr auto decoderInputSegment = 1;
+            constexpr auto decoderOutputSegment = 2;
+            return foldWithNewTokens(pass,
+                                     tensors[0],
+                                     {.inputSegmentSize = decoderInputSegment,
+                                      .outputSegmentSize = decoderOutputSegment,
+                                      .newTokens = tensors[1]});
+        });
 
     check(folded.rows == 6);
 
@@ -213,11 +229,18 @@ auto tUnfoldLastSegmentEncoderDirection =
 
     auto input = rangeMatrix(6, 1, 0.f);
 
-    auto unfolded =
-        runOnDevice(device,
-                    {input},
-                    [](ComputePass& pass, const std::vector<Tensor>& tensors)
-                    { return unfoldLastSegment(pass, tensors[0], 3, 1); });
+    auto unfolded = runOnDevice(
+        device,
+        {input},
+        [](ComputePass& pass, const std::vector<Tensor>& tensors)
+        {
+            constexpr auto subChunkRows = 3;
+            constexpr auto encoderOutputSegment = 1;
+            return unfoldLastSegment(pass,
+                                     tensors[0],
+                                     {.subChunkSize = subChunkRows,
+                                      .outputSegmentSize = encoderOutputSegment});
+        });
 
     check(unfolded.rows == 2);
     checkClose(unfolded.at(0, 0), input.at(2, 0), 0.f);
@@ -234,11 +257,18 @@ auto tUnfoldLastSegmentDecoderDirection =
 
     auto input = rangeMatrix(6, 1, 0.f);
 
-    auto unfolded =
-        runOnDevice(device,
-                    {input},
-                    [](ComputePass& pass, const std::vector<Tensor>& tensors)
-                    { return unfoldLastSegment(pass, tensors[0], 3, 2); });
+    auto unfolded = runOnDevice(
+        device,
+        {input},
+        [](ComputePass& pass, const std::vector<Tensor>& tensors)
+        {
+            constexpr auto subChunkRows = 3;
+            constexpr auto decoderOutputSegment = 2;
+            return unfoldLastSegment(pass,
+                                     tensors[0],
+                                     {.subChunkSize = subChunkRows,
+                                      .outputSegmentSize = decoderOutputSegment});
+        });
 
     check(unfolded.rows == 4);
     checkClose(unfolded.at(0, 0), input.at(1, 0), 0.f);
@@ -258,15 +288,25 @@ auto tFoldThenUnfoldRoundTripsRealSegment =
     auto input = rangeMatrix(4, 2, 1.f);
     auto newTokens = HostMatrix {std::vector<float> {-1.f, -1.f}, 1, 2};
 
-    auto unfolded =
-        runOnDevice(device,
-                    {input, newTokens},
-                    [](ComputePass& pass, const std::vector<Tensor>& tensors)
-                    {
-                        auto folded =
-                            foldWithNewTokens(pass, tensors[0], 2, 1, tensors[1]);
-                        return unfoldLastSegment(pass, folded, 3, 1);
-                    });
+    auto unfolded = runOnDevice(
+        device,
+        {input, newTokens},
+        [](ComputePass& pass, const std::vector<Tensor>& tensors)
+        {
+            constexpr auto encoderInputSegment = 2;
+            constexpr auto encoderOutputSegment = 1;
+            constexpr auto subChunkRows = 3;
+            auto folded =
+                foldWithNewTokens(pass,
+                                  tensors[0],
+                                  {.inputSegmentSize = encoderInputSegment,
+                                   .outputSegmentSize = encoderOutputSegment,
+                                   .newTokens = tensors[1]});
+            return unfoldLastSegment(pass,
+                                     folded,
+                                     {.subChunkSize = subChunkRows,
+                                      .outputSegmentSize = encoderOutputSegment});
+        });
 
     check(unfolded.rows == 2);
 

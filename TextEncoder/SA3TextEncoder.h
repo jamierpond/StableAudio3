@@ -4,10 +4,9 @@
 #include "Tokenizer/BpeTokenizer.h"
 
 #include <eacp/GPU/Codegen/ComputeProgram.h>
-#include <eacp/GPU/Codegen/KernelCache.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Loader/SafetensorsFile.h>
-#include <eacp/ML/Tensor/Tensor.h>
+#include <ML/Loader/SafetensorsFile.h>
+#include <ML/Tensor/Tensor.h>
 
 #include <optional>
 #include <string>

@@ -44,9 +44,8 @@ other.
 ## eacp
 
 eacp is fetched by CPM at configure time (`CMake/Findeacp.cmake`), from the
-`jp/stable-audio-infrence` branch of `jamierpond/eacp` until that work merges
-upstream. To build against a local eacp checkout instead, pass
-`-DCPM_eacp_SOURCE=$HOME/eacp`:
+`develop` branch of `eyalamirmusic/eacp`. To build against a local eacp
+checkout instead, pass `-DCPM_eacp_SOURCE=$HOME/eacp`:
 
 ```bash
 cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DEACP_UNITY_BUILD=OFF \

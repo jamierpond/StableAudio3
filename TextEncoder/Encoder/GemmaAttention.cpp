@@ -1,8 +1,8 @@
 #include "GemmaAttention.h"
 
-#include <eacp/GPU/Codegen/KernelCache.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Kernels/Attention.h>
+#include <ML/Kernels/Attention.h>
+#include <ML/Kernels/KernelCache.h>
 
 namespace eacp::SA3TextEncoder
 {
@@ -19,8 +19,10 @@ void GemmaAttentionScoresKernel::dispatch(ComputePass& pass,
                                           int heads,
                                           int cols)
 {
-    headCount = (std::uint32_t) heads;
-    columnCount = (std::uint32_t) cols;
+    auto headCountValue = static_cast<std::uint32_t>(heads);
+    auto columnCountValue = static_cast<std::uint32_t>(cols);
+    headCount = headCountValue;
+    columnCount = columnCountValue;
     pass.dispatch(*this, rows * heads * cols);
 }
 
@@ -52,29 +54,27 @@ void GemmaAttentionScoresKernel::define()
 }
 
 ML::Tensor gemmaSelfAttention(ComputePass& pass,
-                              const Tensor& query,
-                              const Tensor& key,
-                              const Tensor& value,
-                              const Tensor& additiveMask,
+                              const GemmaAttentionInputs& inputs,
                               const GemmaAttentionSettings& settings,
                               Device& device)
 {
-    auto rows = query.rows();
-    auto cols = key.rows();
+    auto rows = inputs.query.rows();
+    auto cols = inputs.key.rows();
 
     auto scores = Tensor::uninitializedF32({rows, settings.heads, cols}, device);
 
-    auto& scoresKernel = GPU::sharedKernel<GemmaAttentionScoresKernel>(device);
-    scoresKernel.query = query;
-    scoresKernel.key = key;
-    scoresKernel.additiveMask = additiveMask;
+    auto headDimension = static_cast<std::uint32_t>(settings.headDim);
+    auto& scoresKernel = ML::sharedKernel<GemmaAttentionScoresKernel>(device);
+    scoresKernel.query = inputs.query;
+    scoresKernel.key = inputs.key;
+    scoresKernel.additiveMask = inputs.additiveMask;
     scoresKernel.scores = scores;
-    scoresKernel.headDimension = (std::uint32_t) settings.headDim;
+    scoresKernel.headDimension = headDimension;
     scoresKernel.scale = settings.scale;
     scoresKernel.softcap = settings.softcap;
     scoresKernel.dispatch(pass, rows, settings.heads, cols);
 
     return attendWithScores(
-        pass, scores, value, settings.heads, settings.headDim, device);
+        pass, scores, inputs.value, settings.heads, settings.headDim, device);
 }
 } // namespace eacp::SA3TextEncoder

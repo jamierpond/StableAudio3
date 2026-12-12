@@ -22,39 +22,34 @@ struct CodecConfig
     int chunkSize = 32;
     int slidingWindowRadiusChunks = 1;
 
-    int heads() const
-    {
-        return transformerDim / dimHeads;
-    }
+    int heads() const { return transformerDim / dimHeads; }
 
     static CodecConfig sameS()
     {
-        return CodecConfig {.channels = 128,
-                            .transformerDim = 768,
-                            .transformerDepth = 6,
-                            .dimHeads = 64,
-                            .stride = 16,
-                            .patchChannels = 512,
-                            .decoderMappingKernelSize = 3,
-                            .decoderSinusoidalBlockCount = 0,
-                            .attentionMode = CodecAttentionMode::ChunkMidpointShift,
-                            .chunkSize = 32,
+        constexpr auto sameSChannels = 128;
+        constexpr auto sameSTransformerDim = 768;
+        constexpr auto sameSTransformerDepth = 6;
+
+        return CodecConfig {.channels = sameSChannels,
+                            .transformerDim = sameSTransformerDim,
+                            .transformerDepth = sameSTransformerDepth,
                             .slidingWindowRadiusChunks = 0};
     }
 
     static CodecConfig sameL()
     {
-        return CodecConfig {.channels = 256,
-                            .transformerDim = 1536,
-                            .transformerDepth = 12,
-                            .dimHeads = 64,
-                            .stride = 16,
-                            .patchChannels = 512,
-                            .decoderMappingKernelSize = 1,
-                            .decoderSinusoidalBlockCount = 8,
-                            .attentionMode = CodecAttentionMode::SlidingWindow,
-                            .chunkSize = 32,
-                            .slidingWindowRadiusChunks = 1};
+        constexpr auto sameLChannels = 256;
+        constexpr auto sameLTransformerDim = 1536;
+        constexpr auto sameLTransformerDepth = 12;
+        constexpr auto sameLMappingKernelSize = 1;
+        constexpr auto sameLSinusoidalBlockCount = 8;
+
+        return CodecConfig {.channels = sameLChannels,
+                            .transformerDim = sameLTransformerDim,
+                            .transformerDepth = sameLTransformerDepth,
+                            .decoderMappingKernelSize = sameLMappingKernelSize,
+                            .decoderSinusoidalBlockCount = sameLSinusoidalBlockCount,
+                            .attentionMode = CodecAttentionMode::SlidingWindow};
     }
 };
-}
+} // namespace eacp::SA3Codec

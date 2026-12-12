@@ -5,9 +5,8 @@ are eacp's: see `CLAUDE.md` in the eacp checkout (Allman, 85 columns,
 clang-format every edited file, `-G Ninja -DEACP_UNITY_BUILD=OFF`, never
 commit or push without being asked).
 
-eacp comes through CPM (`CMake/Findeacp.cmake`) from the
-`jp/stable-audio-infrence` branch of `jamierpond/eacp`, until that library
-work merges into `eyalamirmusic/eacp`. Library changes go in eacp, not here.
+eacp comes through CPM (`CMake/Findeacp.cmake`) from the `develop` branch of
+`eyalamirmusic/eacp`. Library changes go in eacp, not here.
 To build against a local eacp checkout:
 
 ```bash

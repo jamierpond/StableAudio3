@@ -26,7 +26,7 @@ void main()
         return;
     float v0 = 0.0;
     uint v1 = 0u;
-    while ((v1 < uniforms.u0))
+    while (v1 < uniforms.u0)
     {
         float t0 = buffer0[((v1 * uniforms.u1) + gid)];
         v0 = (v0 + (t0 * t0));

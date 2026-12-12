@@ -1,7 +1,7 @@
 #include "SoftNormBottleneck.h"
 
-#include <eacp/GPU/Codegen/KernelCache.h>
 #include <eacp/GPU/Frame/ComputePass.h>
+#include <ML/Kernels/KernelCache.h>
 
 namespace eacp::SA3Codec
 {
@@ -15,10 +15,21 @@ class SoftNormEncodeKernel final : public ComputeProgram
 public:
     SoftNormEncodeKernel() { compile(); }
 
-    void dispatch(ComputePass& pass, int rows, int columns)
+    Tensor encode(ComputePass& pass,
+                  const Tensor& source,
+                  const SoftNormBottleneckWeights& weights,
+                  Device& device)
     {
-        columnCount = (std::uint32_t) columns;
-        pass.dispatch(*this, columns, rows);
+        auto result = Tensor::uninitializedF32(source.shape(), device);
+        auto columns = (std::uint32_t) source.cols();
+        input = source;
+        scalingFactor = weights.scalingFactor;
+        bias = weights.bias;
+        output = result;
+        columnCount = columns;
+        runningStd = weights.runningStd;
+        pass.dispatch(*this, source.cols(), source.rows());
+        return result;
     }
 
     Uniform<InputBuffer> input;
@@ -48,7 +59,18 @@ class SoftNormDecodeKernel final : public ComputeProgram
 public:
     SoftNormDecodeKernel() { compile(); }
 
-    void dispatch(ComputePass& pass, int count) { pass.dispatch(*this, count); }
+    Tensor decode(ComputePass& pass,
+                  const Tensor& source,
+                  const SoftNormBottleneckWeights& weights,
+                  Device& device)
+    {
+        auto result = Tensor::uninitializedF32(source.shape(), device);
+        input = source;
+        output = result;
+        runningStd = weights.runningStd;
+        pass.dispatch(*this, source.count());
+        return result;
+    }
 
     Uniform<InputBuffer> input;
     Uniform<OutputBuffer> output;
@@ -70,17 +92,8 @@ Tensor softNormBottleneckEncode(ComputePass& pass,
                                 const SoftNormBottleneckWeights& weights,
                                 Device& device)
 {
-    auto result = Tensor::uninitializedF32(input.shape(), device);
-
-    auto& kernel = GPU::sharedKernel<SoftNormEncodeKernel>(device);
-    kernel.input = input;
-    kernel.scalingFactor = weights.scalingFactor;
-    kernel.bias = weights.bias;
-    kernel.output = result;
-    kernel.runningStd = weights.runningStd;
-    kernel.dispatch(pass, input.rows(), input.cols());
-
-    return result;
+    return ML::sharedKernel<SoftNormEncodeKernel>(device).encode(
+        pass, input, weights, device);
 }
 
 Tensor softNormBottleneckDecode(ComputePass& pass,
@@ -88,15 +101,8 @@ Tensor softNormBottleneckDecode(ComputePass& pass,
                                 const SoftNormBottleneckWeights& weights,
                                 Device& device)
 {
-    auto result = Tensor::uninitializedF32(input.shape(), device);
-
-    auto& kernel = GPU::sharedKernel<SoftNormDecodeKernel>(device);
-    kernel.input = input;
-    kernel.output = result;
-    kernel.runningStd = weights.runningStd;
-    kernel.dispatch(pass, input.count());
-
-    return result;
+    return ML::sharedKernel<SoftNormDecodeKernel>(device).decode(
+        pass, input, weights, device);
 }
 
 void forEachBottleneckShaderGraph(const GPU::ShaderGraphVisitor& visit)

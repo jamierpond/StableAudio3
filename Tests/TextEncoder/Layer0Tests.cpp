@@ -72,13 +72,17 @@ auto tLayer0MatchesGolden =
         const auto& ids = golden.input_ids;
         auto validLength = golden.valid_length;
 
+        constexpr auto firstLayerCount = 1;
         std::optional<Tensor> result;
         auto commands = device.makeCommandBuffer();
 
         {
             auto pass = commands.beginCompute();
-            result =
-                encoder->encodeTokensThroughLayer(pass, ids, validLength, 1, device);
+            result = encoder->encodeTokensThroughLayer(
+                pass,
+                {.ids = ids, .validLength = validLength},
+                firstLayerCount,
+                device);
         }
 
         commands.commit();

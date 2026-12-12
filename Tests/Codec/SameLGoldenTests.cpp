@@ -7,8 +7,8 @@
 #include <eacp/Core/Utils/FilePath.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <eacp/ML/Kernels/Linear.h>
-#include <eacp/ML/Loader/SafetensorsFile.h>
+#include <ML/Kernels/Linear.h>
+#include <ML/Loader/SafetensorsFile.h>
 #include <Codec/CodecConfig.h>
 #include <Codec/GpuOps.h>
 #include <Codec/SA3Codec.h>
@@ -105,8 +105,8 @@ auto tSameLEncoderResamplingBlockMatchesPython =
     auto patchedTensor = Tensor::fromHostF32(
         patched.data(), {patchedFrames, patchedChannels}, device);
 
-    auto blockOutput = std::optional<Tensor> {
-        applyTransformerResamplingBlock(patchedTensor, codec->encoderBlock, device)};
+    auto blockOutput = std::optional<Tensor> {applyTransformerResamplingBlock(
+        patchedTensor, codec->encoder.encoderBlock, device)};
 
     check(blockOutput->rows() == encoderBlockFrames);
     check(blockOutput->cols() == encoderBlockDim);
@@ -231,15 +231,25 @@ auto tSameLDecoderFoldAndLayer0Debug =
                                 &codec->decoder.decoderProjectionBias,
                                 device);
 
-        folded = foldWithNewTokens(
-            pass, projected, 1, 16, codec->decoder.decoderBlock.newTokens, device);
+        constexpr auto decoderInputSegment = 1;
+        constexpr auto decoderOutputSegment = 16;
+        folded =
+            foldWithNewTokens(pass,
+                              projected,
+                              {.inputSegmentSize = decoderInputSegment,
+                               .outputSegmentSize = decoderOutputSegment,
+                               .newTokens = codec->decoder.decoderBlock.newTokens},
+                              device);
 
         auto radius = codec->decoder.decoderBlock.slidingWindowRadiusChunks
                       * (codec->decoder.decoderBlock.stride + 1);
         auto band = AttentionBand {radius, radius, folded->rows()};
 
         afterLayer0 = applyCodecTransformerBlock(
-            pass, *folded, codec->decoder.decoderBlock.layers[0], band, device);
+            pass,
+            *folded,
+            {.weights = codec->decoder.decoderBlock.layers[0], .band = band},
+            device);
     }
     commands.commit();
 
@@ -278,8 +288,8 @@ auto tSameLRoundTripInPatchedDomainMatchesPython =
     auto patchedTensor = Tensor::fromHostF32(
         patched.data(), {patchedFrames, patchedChannels}, device);
 
-    auto folded =
-        applyTransformerResamplingBlock(patchedTensor, codec->encoderBlock, device);
+    auto folded = applyTransformerResamplingBlock(
+        patchedTensor, codec->encoder.encoderBlock, device);
 
     auto decoderProjected = std::optional<Tensor> {};
 
@@ -289,8 +299,8 @@ auto tSameLRoundTripInPatchedDomainMatchesPython =
 
         auto projected = linear(pass,
                                 folded,
-                                codec->encoderProjectionWeight,
-                                &codec->encoderProjectionBias,
+                                codec->encoder.encoderProjectionWeight,
+                                &codec->encoder.encoderProjectionBias,
                                 device);
         auto latent = softNormBottleneckEncode(
             pass, projected, codec->decoder.bottleneck, device);
