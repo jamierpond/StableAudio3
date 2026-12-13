@@ -7,13 +7,13 @@
 #include <eacp/Core/Utils/FilePath.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <ML/Kernels/Linear.h>
-#include <ML/Loader/SafetensorsFile.h>
-#include <Codec/CodecConfig.h>
-#include <Codec/GpuOps.h>
-#include <Codec/SA3Codec.h>
-#include <Codec/SoftNormBottleneck.h>
-#include <Codec/TransformerResamplingBlock.h>
+#include <sa3_ml/Kernels/Linear.h>
+#include <sa3_ml/Loader/SafetensorsFile.h>
+#include <sa3_codec/CodecConfig.h>
+#include <sa3_codec/GpuOps.h>
+#include <sa3_codec/SA3Codec.h>
+#include <sa3_codec/SoftNormBottleneck.h>
+#include <sa3_codec/TransformerResamplingBlock.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -21,7 +21,7 @@
 #include <cstdio>
 #include <limits>
 #include <optional>
-#include <Checkpoints.h>
+#include <sa3_checkpoints/Checkpoints.h>
 
 using namespace nano;
 using namespace eacp;

@@ -3,14 +3,14 @@
 
 #include <eacp/Core/Utils/FilePath.h>
 #include <eacp/GPU/Device/Device.h>
-#include <ML/Loader/SafetensorsFile.h>
-#include <DiT/SA3DiT.h>
-#include <DiT/Weights.h>
-#include <Sampler/Sampler.h>
+#include <sa3_ml/Loader/SafetensorsFile.h>
+#include <sa3_dit/SA3DiT.h>
+#include <sa3_dit/Weights.h>
+#include <sa3_sampler/Sampler.h>
 
 #include <cmath>
 #include <random>
-#include <Checkpoints.h>
+#include <sa3_checkpoints/Checkpoints.h>
 
 using namespace nano;
 using namespace eacp;

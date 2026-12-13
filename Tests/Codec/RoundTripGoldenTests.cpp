@@ -2,15 +2,15 @@
 
 #include <eacp/Core/Utils/FilePath.h>
 #include <eacp/GPU/Device/Device.h>
-#include <ML/Loader/SafetensorsFile.h>
-#include <Codec/SA3Codec.h>
+#include <sa3_ml/Loader/SafetensorsFile.h>
+#include <sa3_codec/SA3Codec.h>
 
 #include <NanoTest/NanoTest.h>
 #include <Tests/SkipWithoutCheckpoint.h>
 
 #include <cmath>
 #include <cstdio>
-#include <Checkpoints.h>
+#include <sa3_checkpoints/Checkpoints.h>
 
 using namespace nano;
 using namespace eacp;

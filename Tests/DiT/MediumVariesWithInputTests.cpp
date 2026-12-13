@@ -1,108 +1,141 @@
-#include <NanoTest/NanoTest.h>
+#include "BatchTestSupport.h"
+
 #include <Tests/SkipWithoutCheckpoint.h>
 
 #include <eacp/Core/Utils/FilePath.h>
-#include <eacp/GPU/CommandBuffer/CommandBuffer.h>
 #include <eacp/GPU/Device/Device.h>
-#include <eacp/GPU/Frame/ComputePass.h>
-#include <ML/Loader/SafetensorsFile.h>
-#include <DiT/SA3DiT.h>
-#include <DiT/Weights.h>
+#include <sa3_ml/Loader/SafetensorsFile.h>
+#include <sa3_dit/SA3DiT.h>
+#include <sa3_dit/Weights.h>
 
-#include <random>
-#include <Checkpoints.h>
+#include <optional>
+#include <sa3_checkpoints/Checkpoints.h>
 
 using namespace nano;
 using namespace eacp;
 using namespace eacp::GPU;
 using namespace eacp::ML;
 using namespace eacp::SA3DiT;
+using namespace eacp::SA3DiT::TestSupport;
 
 namespace
 {
-std::vector<float> randomVector(int count, std::uint64_t seed)
+constexpr auto sensitivityMinimumDelta = 1.0e-4f;
+constexpr auto checkpointBatchParityTolerance = 1.0e-5f;
+constexpr auto sensitivityLatentRows = 8;
+constexpr auto sensitivityContextRows = 5;
+constexpr auto baselineTimestep = 0.5f;
+constexpr auto shiftedTimestep = 0.9f;
+constexpr auto sensitivitySecondsTotal = 20.f;
+
+std::optional<SafetensorsFile>
+    openCheckpointIfPresent(const SA3Checkpoints::Repo& repo)
 {
-    auto rng = std::mt19937_64 {seed};
-    auto dist = std::normal_distribution<float> {0.f, 1.f};
-    auto values = std::vector<float>((std::size_t) count);
+    if (SA3Checkpoints::skipWithoutCheckpoint(repo, "model.safetensors"))
+    {
+        return std::nullopt;
+    }
 
-    for (auto& value: values)
-        value = dist(rng);
-
-    return values;
+    return SafetensorsFile::open(SA3Checkpoints::directory(repo)
+                                 / "model.safetensors");
 }
 
-float maxAbsDiff(const std::vector<float>& a, const std::vector<float>& b)
+std::optional<Weights> loadCheckpointWeights(const SA3Checkpoints::Repo& repo,
+                                             const DiTConfig& config,
+                                             Device& device)
 {
-    auto worst = 0.f;
+    if (!device.isValid())
+    {
+        return std::nullopt;
+    }
 
-    for (auto i = std::size_t {}; i < a.size(); ++i)
-        worst = std::max(worst, std::abs(a[i] - b[i]));
+    auto file = openCheckpointIfPresent(repo);
 
-    return worst;
+    if (!file.has_value())
+    {
+        return std::nullopt;
+    }
+
+    return loadWeights(*file, config, device);
 }
 } // namespace
 
 auto tMediumInputSensitivity = test("SA3DiT/mediumForwardVariesWithInput") = []
 {
     auto& device = Device::shared();
-
-    if (!device.isValid())
-        return;
-
-    if (SA3Checkpoints::skipWithoutCheckpoint(SA3Checkpoints::medium,
-                                              "model.safetensors"))
-        return;
-
-    auto file = SafetensorsFile::open(
-        SA3Checkpoints::directory(SA3Checkpoints::medium) / "model.safetensors");
-
-    if (!file.has_value())
-        return;
-
     auto config = DiTConfig::medium();
-    auto weights = loadWeights(*file, config, device);
+    auto weights = loadCheckpointWeights(SA3Checkpoints::medium, config, device);
 
-    constexpr auto latentLength = 8;
-    constexpr auto contextLen = 5;
-    auto ioChannelsC = config.ioChannels;
-    auto condTokenDimC = config.condTokenDim;
-
-    auto latentA = randomVector(latentLength * ioChannelsC, 1);
-    auto latentB = randomVector(latentLength * ioChannelsC, 2);
-    auto contextA = randomVector(contextLen * condTokenDimC, 3);
-    auto contextB = randomVector(contextLen * condTokenDimC, 4);
-
-    auto runOnce = [&](const std::vector<float>& latent,
-                       const std::vector<float>& context,
-                       float timestep) -> std::vector<float>
+    if (!weights.has_value())
     {
-        auto latentTensor =
-            Tensor::fromHostF32(latent.data(), {latentLength, ioChannelsC}, device);
-        auto contextTensor =
-            Tensor::fromHostF32(context.data(), {contextLen, condTokenDimC}, device);
+        return;
+    }
 
-        auto commands = device.makeCommandBuffer();
-        auto out = Tensor::uninitializedF32({latentLength, ioChannelsC}, device);
+    auto ioChannelsCount = config.ioChannels;
+    auto condTokenDimCount = config.condTokenDim;
 
-        {
-            auto pass = commands.beginCompute();
-            out = forward(pass,
-                          weights,
-                          {latentTensor, {timestep, 20.f}, contextTensor},
-                          device);
-        }
+    auto latentA =
+        makeDeterministicFloats({sensitivityLatentRows * ioChannelsCount, 1});
+    auto latentB =
+        makeDeterministicFloats({sensitivityLatentRows * ioChannelsCount, 2});
+    auto contextA =
+        makeDeterministicFloats({sensitivityContextRows * condTokenDimCount, 3});
+    auto contextB =
+        makeDeterministicFloats({sensitivityContextRows * condTokenDimCount, 4});
 
-        commands.commit();
-        return out.toHostF32();
-    };
+    auto baseline = runSingleClipForward(
+        {*weights, latentA, {baselineTimestep, sensitivitySecondsTotal}, contextA});
+    auto differentLatent = runSingleClipForward(
+        {*weights, latentB, {baselineTimestep, sensitivitySecondsTotal}, contextA});
+    auto differentContext = runSingleClipForward(
+        {*weights, latentA, {baselineTimestep, sensitivitySecondsTotal}, contextB});
+    auto differentTimestep = runSingleClipForward(
+        {*weights, latentA, {shiftedTimestep, sensitivitySecondsTotal}, contextA});
 
-    auto baseline = runOnce(latentA, contextA, 0.5f);
-    auto differentLatent = runOnce(latentB, contextA, 0.5f);
-    auto differentContext = runOnce(latentA, contextB, 0.5f);
-    auto differentTimestep = runOnce(latentA, contextA, 0.9f);
+    auto baselineSpan = std::span<const float> {baseline.data(), baseline.getSize()};
+    auto latentSpan =
+        std::span<const float> {differentLatent.data(), differentLatent.getSize()};
+    auto contextSpan =
+        std::span<const float> {differentContext.data(), differentContext.getSize()};
+    auto timestepSpan = std::span<const float> {differentTimestep.data(),
+                                                differentTimestep.getSize()};
 
-    check(maxAbsDiff(baseline, differentLatent) > 1.0e-4f);
-    check(maxAbsDiff(baseline, differentContext) > 1.0e-4f);
-    check(maxAbsDiff(baseline, differentTimestep) > 1.0e-4f);
+    check(calculateMaxAbsDifference({baselineSpan, latentSpan})
+          > sensitivityMinimumDelta);
+    check(calculateMaxAbsDifference({baselineSpan, contextSpan})
+          > sensitivityMinimumDelta);
+    check(calculateMaxAbsDifference({baselineSpan, timestepSpan})
+          > sensitivityMinimumDelta);
+};
+
+auto tSmallMixedLengthBatchMatchesSolo =
+    test("SA3DiT/smallMixedLengthBatchMatchesSoloForward") = []
+{
+    auto& device = Device::shared();
+    auto weights = loadCheckpointWeights(
+        SA3Checkpoints::smallMusic, DiTConfig::smallMusic(), device);
+
+    if (!weights.has_value())
+    {
+        return;
+    }
+
+    verifyMixedLengthBatchMatchesSolo(
+        {*weights, device, checkpointBatchParityTolerance});
+};
+
+auto tMediumMixedLengthBatchMatchesSolo =
+    test("SA3DiT/mediumMixedLengthBatchMatchesSoloForward") = []
+{
+    auto& device = Device::shared();
+    auto weights =
+        loadCheckpointWeights(SA3Checkpoints::medium, DiTConfig::medium(), device);
+
+    if (!weights.has_value())
+    {
+        return;
+    }
+
+    verifyMixedLengthBatchMatchesSolo(
+        {*weights, device, checkpointBatchParityTolerance});
 };

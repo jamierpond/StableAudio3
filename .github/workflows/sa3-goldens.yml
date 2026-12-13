@@ -56,7 +56,7 @@ jobs:
 
       # The small model's three files, about 3.5 GB: model.safetensors (the
       # DiT and its codec) and t5gemma-b-b-ul2's model and tokenizer. The
-      # revision is pinned in Checkpoints.h, so the key moves with that file.
+      # revision is pinned in Lib/sa3_checkpoints/Checkpoints.h, so the key moves with that file.
       # Neither the medium model nor SAME-L is fetched; their suites are left
       # out of the test step below.
       - name: Restore checkpoints
@@ -64,7 +64,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.CHECKPOINTS }}
-          key: sa3-small-music-${{ hashFiles('Checkpoints.h') }}
+          key: sa3-small-music-${{ hashFiles('Lib/sa3_checkpoints/Checkpoints.h') }}
 
       # The app's own OnlineResource path. On a cache hit the files are
       # trusted as they are and the network is not touched.
@@ -72,7 +72,7 @@ jobs:
       - name: Fetch checkpoints
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        run: build/StableAudio3 --model small --fetch-only
+        run: build/Apps/Sa3Cli/Sa3Cli --model small --fetch-only
 
       # Saved before the tests run, so a red run still keeps the download.
       - name: Save checkpoints
@@ -89,7 +89,7 @@ jobs:
       # paravirtual GPU, and the tree holds no reference WAV to compare with.
       - name: Generate
         run: >
-          build/StableAudio3 --model small --seconds 4
+          build/Apps/Sa3Cli/Sa3Cli --model small --seconds 4
           --seed 42 --prompt "lofi house loop" --output "$RUNNER_TEMP/small.wav"
 
       # EACP_REQUIRE_CHECKPOINTS turns every checkpoint skip into a failure,

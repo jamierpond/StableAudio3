@@ -3,9 +3,9 @@ struct Uniforms
     float u0;
     float u1;
     float u2;
-    float u3;
-    uint u4;
-    uint count;
+    uint u3;
+    uint width;
+    uint height;
 };
 
 cbuffer UniformsCB : register(b0)
@@ -14,14 +14,16 @@ cbuffer UniformsCB : register(b0)
 };
 
 RWStructuredBuffer<float> buffer0 : register(u0);
+StructuredBuffer<float> buffer1 : register(t1);
 
-[numthreads(64, 1, 1)]
+[numthreads(8, 8, 1)]
 void computeMain(uint3 threadId : SV_DispatchThreadID)
 {
-    uint gid = threadId.x;
-    if (gid >= uniforms.count)
+    uint2 gid = threadId.xy;
+    if (gid.x >= uniforms.width || gid.y >= uniforms.height)
         return;
-    float t0 = ((uniforms.u0 * exp((((float(gid) / uniforms.u3) * (uniforms.u2 - uniforms.u1)) + uniforms.u1))) * 6.2831855);
-    buffer0[gid] = cos(t0);
-    buffer0[(uniforms.u4 + gid)] = sin(t0);
+    uint t0 = (gid.y * (uniforms.u3 * 2u));
+    float t1 = ((buffer1[gid.y] * exp((((float(gid.x) / uniforms.u2) * (uniforms.u1 - uniforms.u0)) + uniforms.u0))) * 6.2831855);
+    buffer0[(t0 + gid.x)] = cos(t1);
+    buffer0[((t0 + uniforms.u3) + gid.x)] = sin(t1);
 }

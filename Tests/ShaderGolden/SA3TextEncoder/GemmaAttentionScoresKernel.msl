@@ -6,29 +6,31 @@ struct Uniforms
     uint u0;
     uint u1;
     uint u2;
-    float u3;
+    uint u3;
     float u4;
-    uint count;
+    float u5;
+    uint width;
+    uint height;
+    uint depth;
 };
 
 kernel void computeMain(device const float* buffer0 [[buffer(0)]],
     device const float* buffer1 [[buffer(1)]],
-    device const float* buffer2 [[buffer(2)]],
+    device const uint* buffer2 [[buffer(2)]],
     device float* buffer3 [[buffer(3)]],
     constant Uniforms& uniforms [[buffer(16)]],
-    uint gid [[thread_position_in_grid]])
+    uint3 gid [[thread_position_in_grid]])
 {
-    if (gid >= uniforms.count)
+    if (gid.x >= uniforms.width || gid.y >= uniforms.height || gid.z >= uniforms.depth)
         return;
     float v0 = 0.0;
     uint v1 = 0u;
     while (v1 < uniforms.u1)
     {
-        uint t0 = (gid / uniforms.u2);
-        v0 = (v0 + (buffer0[((t0 * uniforms.u1) + v1)] * buffer1[(((((gid % uniforms.u2) * uniforms.u0) + (t0 % uniforms.u0)) * uniforms.u1) + v1)]));
+        v0 = (v0 + (buffer0[((((gid.y * uniforms.u0) + gid.z) * uniforms.u1) + v1)] * buffer1[(((((((gid.y / uniforms.u3) * uniforms.u3) + gid.x) * uniforms.u0) + gid.z) * uniforms.u1) + v1)]));
         v1 = (v1 + 1u);
     }
-    uint t1 = (gid / uniforms.u2);
-    uint t2 = (gid % uniforms.u2);
-    buffer3[gid] = ((uniforms.u4 * tanh(((v0 * uniforms.u3) / uniforms.u4))) + buffer2[(((t1 / uniforms.u0) * uniforms.u2) + t2)]);
+    uint t0 = ((gid.y * uniforms.u0) + gid.z);
+    uint t1 = (gid.y / uniforms.u3);
+    buffer3[((t0 * uniforms.u2) + gid.x)] = ((uniforms.u5 * tanh(((v0 * uniforms.u4) / uniforms.u5))) + ((gid.x < buffer2[t1]) ? 0.0 : -1e+09));
 }

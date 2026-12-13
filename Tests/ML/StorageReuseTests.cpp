@@ -1,8 +1,8 @@
 #include <NanoTest/NanoTest.h>
 
 #include <eacp/GPU/Device/Device.h>
-#include <ML/Tensor/StorageReuse.h>
-#include <ML/Tensor/Tensor.h>
+#include <sa3_ml/Tensor/StorageReuse.h>
+#include <sa3_ml/Tensor/Tensor.h>
 
 #include <optional>
 #include <vector>

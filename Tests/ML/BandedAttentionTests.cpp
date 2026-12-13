@@ -3,7 +3,7 @@
 #include <eacp/GPU/CommandBuffer/CommandBuffer.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <ML/Kernels/BandedAttention.h>
+#include <sa3_ml/Kernels/BandedAttention.h>
 
 #include <algorithm>
 #include <cmath>

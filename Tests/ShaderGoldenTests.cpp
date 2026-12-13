@@ -1,12 +1,12 @@
 #include <ShaderGolden.h>
 
-#include <Codec/CodecTransformerBlock.h>
-#include <Codec/GpuOps.h>
-#include <Codec/SoftNormBottleneck.h>
-#include <DiT/Ops.h>
-#include <Sampler/Probe.h>
-#include <TextEncoder/Encoder/GemmaAttention.h>
-#include <TextEncoder/SA3TextEncoder.h>
+#include <sa3_codec/CodecTransformerBlock.h>
+#include <sa3_codec/GpuOps.h>
+#include <sa3_codec/SoftNormBottleneck.h>
+#include <sa3_dit/Ops.h>
+#include <sa3_sampler/Probe.h>
+#include <sa3_text_encoder/Encoder/GemmaAttention.h>
+#include <sa3_text_encoder/SA3TextEncoder.h>
 
 // Every kernel the app builds beside the ML library's, which the library corpus
 // in Tests/GPU covers. A kernel added to the codec, the DiT or the text encoder

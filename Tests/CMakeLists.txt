@@ -1,4 +1,8 @@
+set(CMAKE_FOLDER Tests)
+
 find_package(NanoTest REQUIRED)
+
+include_directories(${PROJECT_SOURCE_DIR})
 
 add_subdirectory(ML)
 add_subdirectory(Loader)
@@ -6,13 +10,15 @@ add_subdirectory(TextEncoder)
 add_subdirectory(Codec)
 add_subdirectory(DiT)
 add_subdirectory(Sampler)
+add_subdirectory(Pipeline)
+add_subdirectory(Http)
 
 # Every kernel the app builds, emitted in all three dialects and compared with
 # the text under ShaderGolden/. Device-free, so it runs on every lane that builds the app.
 nano_add_executable(SA3ShaderGoldenTests
         SOURCES
             ShaderGoldenTests.cpp
-        TARGETS eacp-sa3-codec eacp-sa3-dit eacp-sa3-sampler eacp-sa3-text-encoder)
+        TARGETS sa3_codec sa3_dit sa3_sampler sa3_text_encoder)
 
 # ShaderGolden.h is this repo's; CodegenCommon.h under it is still eacp's.
 target_include_directories(SA3ShaderGoldenTests PRIVATE

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Checkpoints.h>
+#include <sa3_checkpoints/Checkpoints.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Utils/Environment.h>

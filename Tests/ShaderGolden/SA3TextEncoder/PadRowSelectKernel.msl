@@ -10,11 +10,13 @@ struct Uniforms
 
 kernel void computeMain(device const float* buffer0 [[buffer(0)]],
     device const float* buffer1 [[buffer(1)]],
-    device float* buffer2 [[buffer(2)]],
+    device const uint* buffer2 [[buffer(2)]],
+    device float* buffer3 [[buffer(3)]],
     constant Uniforms& uniforms [[buffer(16)]],
     uint gid [[thread_position_in_grid]])
 {
     if (gid >= uniforms.count)
         return;
-    buffer2[gid] = (((gid / uniforms.u0) < uniforms.u1) ? buffer0[gid] : buffer1[(gid % uniforms.u0)]);
+    uint t0 = (gid / uniforms.u0);
+    buffer3[gid] = (((t0 % uniforms.u1) < buffer2[(t0 / uniforms.u1)]) ? buffer0[gid] : buffer1[(gid % uniforms.u0)]);
 }

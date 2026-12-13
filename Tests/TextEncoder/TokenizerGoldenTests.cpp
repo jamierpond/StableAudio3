@@ -1,7 +1,7 @@
 #include "GoldenIO.h"
 
-#include <TextEncoder/Tokenizer/BpeTokenizer.h>
-#include <Checkpoints.h>
+#include <sa3_text_encoder/Tokenizer/BpeTokenizer.h>
+#include <sa3_checkpoints/Checkpoints.h>
 
 #include <NanoTest/NanoTest.h>
 #include <Tests/SkipWithoutCheckpoint.h>

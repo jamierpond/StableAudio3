@@ -2,9 +2,9 @@ nano_add_executable(SA3SamplerFastTests
         SOURCES
             FastMathTests.cpp
             AnalyticFormulaTests.cpp
-        TARGETS eacp-sa3-sampler)
+        TARGETS sa3_sampler)
 
 nano_add_executable(SA3SamplerMediumVariesWithSeedTests
         SOURCES
             MediumVariesWithSeedTests.cpp
-        TARGETS eacp-sa3-sampler eacp-sa3-checkpoints)
+        TARGETS sa3_sampler sa3_checkpoints)

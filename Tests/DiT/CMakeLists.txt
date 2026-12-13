@@ -1,13 +1,13 @@
 nano_add_executable(SA3DiTUnitTests
         SOURCES
             UnitTests.cpp
-        TARGETS eacp-sa3-dit)
+        TARGETS sa3_dit)
 
 function(sa3_dit_add_golden_test name source)
     nano_add_executable(${name}
             SOURCES
                 ${source}
-            TARGETS eacp-sa3-dit eacp-sa3-checkpoints)
+            TARGETS sa3_dit sa3_checkpoints)
 
     target_compile_definitions(${name} PRIVATE
             SA3_DIT_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/GoldenData")

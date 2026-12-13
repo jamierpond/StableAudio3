@@ -1,7 +1,7 @@
 #include <NanoTest/NanoTest.h>
 
 #include <eacp/GPU/Device/Device.h>
-#include <ML/Tensor/Tensor.h>
+#include <sa3_ml/Tensor/Tensor.h>
 
 #include <cmath>
 #include <vector>

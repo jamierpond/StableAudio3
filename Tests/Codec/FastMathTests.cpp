@@ -1,12 +1,12 @@
 #include <eacp/GPU/CommandBuffer/CommandBuffer.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <ML/Kernels/Norm.h>
-#include <ML/Tensor/Tensor.h>
-#include <Codec/GpuOps.h>
-#include <Codec/HostMatrix.h>
-#include <Codec/TransformerResamplingBlock.h>
-#include <Codec/WNConv1d.h>
+#include <sa3_ml/Kernels/Norm.h>
+#include <sa3_ml/Tensor/Tensor.h>
+#include <sa3_codec/GpuOps.h>
+#include <sa3_codec/HostMatrix.h>
+#include <sa3_codec/TransformerResamplingBlock.h>
+#include <sa3_codec/WNConv1d.h>
 
 #include <NanoTest/NanoTest.h>
 

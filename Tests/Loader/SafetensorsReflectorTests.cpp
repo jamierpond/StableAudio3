@@ -1,7 +1,7 @@
 #include <NanoTest/NanoTest.h>
 
 #include <eacp/GPU/Device/Device.h>
-#include <Loader/SafetensorsReflector.h>
+#include <sa3_loader/SafetensorsReflector.h>
 
 #include <cstdint>
 #include <filesystem>

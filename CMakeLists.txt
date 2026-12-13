@@ -12,6 +12,9 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/CMake")
 
+option(SA3_ENABLE_APPS "Build the Apps/ tree" ${PROJECT_IS_TOP_LEVEL})
+option(SA3_ENABLE_TESTS "Build the Tests/ tree" ${PROJECT_IS_TOP_LEVEL})
+
 find_package(Miro REQUIRED)
 find_package(TamberTokenizers REQUIRED)
 find_package(eacp REQUIRED)
@@ -24,33 +27,13 @@ if (IOS)
             CACHE INTERNAL "eacp iOS bundle Info.plist template")
 endif ()
 
-enable_testing()
+add_subdirectory(Lib)
 
-add_subdirectory(ML)
-add_subdirectory(Loader)
-add_subdirectory(TextEncoder)
-add_subdirectory(Codec)
-add_subdirectory(DiT)
-add_subdirectory(Sampler)
-
-add_library(eacp-sa3-checkpoints STATIC Checkpoints.cpp)
-target_include_directories(eacp-sa3-checkpoints PUBLIC ${CMAKE_CURRENT_LIST_DIR})
-target_link_libraries(eacp-sa3-checkpoints PUBLIC eacp-core PRIVATE eacp-network)
-set_default_target_setting(eacp-sa3-checkpoints)
-
-add_subdirectory(Pipeline)
-
-if (IOS)
-    add_subdirectory(iOS)
-    return()
+if (SA3_ENABLE_APPS)
+    add_subdirectory(Apps)
 endif ()
 
-add_subdirectory(Tests)
-
-add_executable(StableAudio3 Main.cpp)
-target_link_libraries(StableAudio3 PRIVATE eacp-sa3-pipeline)
-set_default_target_setting(StableAudio3)
-
-add_executable(sa3-codec CodecMain.cpp)
-target_link_libraries(sa3-codec PRIVATE eacp-sa3-codec eacp-sa3-checkpoints)
-set_default_target_setting(sa3-codec)
+if (SA3_ENABLE_TESTS AND NOT IOS)
+    enable_testing()
+    add_subdirectory(Tests)
+endif ()

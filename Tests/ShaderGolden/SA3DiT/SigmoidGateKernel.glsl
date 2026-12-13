@@ -3,6 +3,9 @@
 layout(std140, set = 0, binding = 16) uniform Uniforms
 {
     uint u0;
+    uint u1;
+    uint u2;
+    uint u3;
     uint width;
     uint height;
 } uniforms;
@@ -28,5 +31,5 @@ void main()
     if (gid.x >= uniforms.width || gid.y >= uniforms.height)
         return;
     uint t0 = ((gid.y * uniforms.u0) + gid.x);
-    buffer2[t0] = (buffer0[t0] * (1.0 / (1.0 + exp((-((1.0 - buffer1[gid.x])))))));
+    buffer2[t0] = (buffer0[t0] * (1.0 / (1.0 + exp((-((1.0 - buffer1[((((gid.y / uniforms.u1) * uniforms.u2) + uniforms.u3) + gid.x)])))))));
 }

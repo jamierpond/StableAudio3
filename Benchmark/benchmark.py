@@ -19,10 +19,10 @@ import time
 from pathlib import Path
 
 BENCHMARK_DIR = Path(__file__).resolve().parent
-EACP_REPO = BENCHMARK_DIR.parents[3]
+REPO_ROOT = BENCHMARK_DIR.parent
 OUTPUT_DIR = BENCHMARK_DIR / "Outputs"
-DEFAULT_EACP_BINARY = EACP_REPO / (
-    "build-release/Apps/GPU/StableAudio3/StableAudio3"
+DEFAULT_EACP_BINARY = REPO_ROOT / (
+    "build/Apps/Sa3Cli/Sa3Cli"
     + (".exe" if sys.platform == "win32" else ""))
 PYTORCH_MODEL_NAMES = {"small": "small-music", "medium": "medium"}
 

@@ -8,8 +8,9 @@ nano_add_executable(SA3MLTests
             NormTests.cpp
             RoPETests.cpp
             SafetensorsFileTests.cpp
+            SegmentedAttentionTests.cpp
             StorageReuseTests.cpp
             SwiGLUTests.cpp
             TensorOpsTests.cpp
             TensorTests.cpp
-        TARGETS eacp-sa3-ml)
+        TARGETS sa3_ml)

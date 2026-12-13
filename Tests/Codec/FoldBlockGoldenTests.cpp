@@ -3,17 +3,17 @@
 #include <eacp/Core/Utils/FilePath.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
-#include <ML/Kernels/Linear.h>
-#include <ML/Loader/SafetensorsFile.h>
-#include <Codec/PatchedPretransform.h>
-#include <Codec/SA3Codec.h>
-#include <Codec/TransformerResamplingBlock.h>
+#include <sa3_ml/Kernels/Linear.h>
+#include <sa3_ml/Loader/SafetensorsFile.h>
+#include <sa3_codec/PatchedPretransform.h>
+#include <sa3_codec/SA3Codec.h>
+#include <sa3_codec/TransformerResamplingBlock.h>
 
 #include <NanoTest/NanoTest.h>
 #include <Tests/SkipWithoutCheckpoint.h>
 
 #include <optional>
-#include <Checkpoints.h>
+#include <sa3_checkpoints/Checkpoints.h>
 
 using namespace nano;
 using namespace eacp;

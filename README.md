@@ -6,27 +6,30 @@ Stable Audio 3 text-to-audio inference on
 ```bash
 cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DEACP_UNITY_BUILD=OFF
 cmake --build build
-build/StableAudio3 --model small --prompt "lofi house loop" \
+build/Apps/Sa3Cli/Sa3Cli --model small --prompt "lofi house loop" \
       --seconds 8 --seed 42 --output out.wav
 ```
 
-Flags: `--model small|medium` (default `small`), `--prompt`, `--seconds`,
-`--secondsTotal` (the length the model is told, its `seconds_total`
-conditioning; defaults to `--seconds`), `--seed` (a number, or `random`, which
-prints the one it picked), `--samplerSteps` (default 8), `--output`, and
-`--fetch-only`, which fetches the model's checkpoints and exits. More `--samplerSteps` trades
-time for quality; the medium model at 50 steps makes 30 s in about 10 s on an
-M5 Max.
+Flags: `--model small|medium` (default `small`), `--prompt`, `--batch`,
+`--seconds`, `--secondsTotal` (the length the model is told, its
+`seconds_total` conditioning; defaults to `--seconds`), `--seed` (a number, or
+`random`, which prints the one it picked), `--samplerSteps` (default 8),
+`--output`, `--output-dir` (places relative output files inside that directory,
+creating parent directories as needed), and `--fetch-only`, which fetches the
+model's checkpoints and exits. `just create --prompt "lofi house loop" --batch
+4 --output-dir out` builds `Sa3Cli` and forwards every flag to it. More
+`--samplerSteps` trades time for quality; the medium model at 50 steps makes
+30 s in about 10 s on an M5 Max.
 
-## sa3-codec
+## Sa3Codec
 
-`sa3-codec` runs the SAME-L codec on its own: WAV to latents as JSON, and back.
+`Sa3Codec` runs the SAME-L codec on its own: WAV to latents as JSON, and back.
 
 ```bash
-cmake --build build --target sa3-codec
-build/sa3-codec encode in.wav -o encoded.json
-build/sa3-codec decode encoded.json -o decoded.wav
-build/sa3-codec interp a.json b.json -t 0.5 -o mix.json
+cmake --build build --target Sa3Codec
+build/Apps/Sa3Codec/Sa3Codec encode in.wav -o encoded.json
+build/Apps/Sa3Codec/Sa3Codec decode encoded.json -o decoded.wav
+build/Apps/Sa3Codec/Sa3Codec interp a.json b.json -t 0.5 -o mix.json
 ```
 
 Input is a 44.1 kHz WAV, 16, 24 or 32-bit PCM or 32-bit float, mono or stereo
@@ -40,6 +43,39 @@ zero-padded) and `latent`, one array per frame. It uses
 `interp` mixes two latent files frame by frame, `(1 - t) * a + t * b` (`t`
 defaults to 0.5), over the shorter of the two; decode the result like any
 other.
+
+## Sa3Http
+
+`Apps/Sa3Http` serves batched text-to-audio inference over HTTP, coalescing
+concurrent requests up to `--max-batch-size` or `--max-wait-ms` on one GPU
+worker.
+
+```bash
+just serve --port 8080 --model small --max-batch-size 8 --max-wait-ms 25
+curl -sf http://127.0.0.1:8080/health
+curl -sf http://127.0.0.1:8080/v1/generate \
+      -H "Content-Type: application/json" \
+      -d '{"prompt":"jungle drum and bass","batch":2,"seed":42,"seconds":4}' \
+      --output clips.sa3w.gz
+```
+
+`Sa3Http` accepts `--port` (default 8080), `--bind loopback|any` (default
+`loopback`), `--model small|medium` (default `small`), `--max-batch-size`
+(default 8), `--max-wait-ms` (default 25), `--max-queue-depth` (default 64),
+`--samplerSteps` or `--sampler-steps` (default 8), and `--threads` (default 0,
+sized automatically). `GET /health` and `GET /v1/health` return `ok`. `POST
+/generate` and `POST /v1/generate` accept a JSON object with `prompt` or
+`prompts`, optional `batch`, `seconds` (default 8), `secondsTotal`, `seed` or
+`seeds`, and `samplerSteps`, returning HTTP 400 on invalid input and HTTP 503
+when the batcher queue is full.
+
+Successful generation responds with `Content-Type:
+application/x-sa3-wav-pack+gzip`, `X-Clip-Count`, and `X-Base-Seed`. The body
+is an RFC 1952 gzip member whose uncompressed payload uses the little-endian
+`SA3W` version 1 framing: 4-byte ASCII magic `"SA3W"`, `uint32` format version
+(`1`), and `uint32` `clipCount`, followed by `clipCount` records each storing
+`uint64` `seed`, `uint32` `sampleRate`, `uint32` `wavByteCount`, and
+`wavByteCount` bytes of complete 16-bit stereo RIFF `WAVE` audio.
 
 ## eacp
 
@@ -58,7 +94,7 @@ configures against a path that does not exist.
 ## Checkpoints
 
 Fetched from Hugging Face on first run through `OnlineResource`, at pinned
-commits (`Checkpoints.h`):
+commits (`Lib/sa3_checkpoints/Checkpoints.h`):
 
 | `--model` | Repo | Revision | Size |
 |---|---|---|---|
@@ -83,7 +119,7 @@ touched again.
 
 ## iOS
 
-`iOS/` is a small app, `StableAudio3iOS`, that runs the small model on the
+`Apps/Sa3iOS/` is a small app, `StableAudio3iOS`, that runs the small model on the
 phone: type a prompt, tap Generate, and it samples 8 s at 8 steps, plays the
 result and draws its waveform. While the model loads or works, the space the
 waveform takes is a plain panel with a progress bar under it; the backdrop
@@ -118,7 +154,7 @@ cmake --build build-ios-sim --config Release --target StableAudio3iOS \
 
 xcrun simctl boot "iPhone 17 Pro"
 xcrun simctl install booted \
-      build-ios-sim/iOS/Release-iphonesimulator/StableAudio3iOS.app
+      build-ios-sim/Apps/Sa3iOS/Release-iphonesimulator/StableAudio3iOS.app
 xcrun simctl launch --console-pty booted ai.tamber.stableaudio3
 ```
 
@@ -153,8 +189,8 @@ that is meant to have them.
 
 `.github/workflows/sa3-goldens.yml` is the one lane that has checkpoints. On a
 macOS runner it builds the app and its suites, fetches the small model's three
-files (`StableAudio3 --model small --fetch-only`, the app's own fetch) into an
-`actions/cache` entry keyed on `Checkpoints.h`, generates four seconds as a
+files (`Sa3Cli --model small --fetch-only`, the app's own fetch) into an
+`actions/cache` entry keyed on `Lib/sa3_checkpoints/Checkpoints.h`, generates four seconds as a
 check that the runner has a Metal device (the WAV is not compared: the
 bit-exactness in `PERFORMANCE.md` is between commits on one machine, not across
 GPUs), and runs every `SA3` case but the medium and SAME-L ones with
