@@ -4,6 +4,12 @@ nano_add_executable(SA3CodecFastTests
             WavFileTests.cpp
         TARGETS sa3_codec)
 
+nano_add_executable(SA3CodecFlacFileTests
+        TEST_PREFIX "SA3Codec/"
+        SOURCES
+            FlacFileTests.cpp
+        TARGETS sa3_codec)
+
 function(sa3_codec_add_golden_test name source)
     nano_add_executable(${name}
             SOURCES

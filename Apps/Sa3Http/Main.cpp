@@ -5,6 +5,7 @@
 #include <eacp/Core/Threads/Timer.h>
 #include <eacp/Core/Utils/Time.h>
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <csignal>
@@ -52,39 +53,33 @@ struct CommandArgumentView
     char** values = nullptr;
 };
 
-struct OptionValueText
+struct OptionToken
 {
-    std::string_view rawText;
+    std::string_view text;
 };
 
-bool assignParsedInteger(int& destination, OptionValueText text)
+using IntegerOptionMember = int ServerCommandOptions::*;
+
+void parseIntegerIntoMember(ServerCommandOptions& options,
+                            IntegerOptionMember member,
+                            OptionToken valueToken)
 {
     auto parsedValue = 0;
-    const auto* begin = text.rawText.data();
-    const auto* end = begin + text.rawText.size();
+    const auto* begin = valueToken.text.data();
+    const auto* end = begin + valueToken.text.size();
     const auto result = std::from_chars(begin, end, parsedValue);
 
     if (result.ec != std::errc {} || result.ptr != end)
     {
-        return false;
-    }
-
-    destination = parsedValue;
-    return true;
-}
-
-void setIntegerOption(ServerCommandOptions& options,
-                      int& field,
-                      OptionValueText text)
-{
-    if (!assignParsedInteger(field, text))
-    {
         options.hasParseFailure = true;
+        return;
     }
+
+    options.*member = parsedValue;
 }
 
 using ServerOptionUpdater = void (*)(ServerCommandOptions& options,
-                                     OptionValueText value);
+                                     OptionToken value);
 
 struct ServerOptionSpec
 {
@@ -94,45 +89,65 @@ struct ServerOptionSpec
 
 constexpr auto serverOptionTable = std::to_array<ServerOptionSpec>({
     {"--port",
-     [](ServerCommandOptions& options, OptionValueText value)
-     { setIntegerOption(options, options.port, value); }},
+     [](ServerCommandOptions& options, OptionToken value)
+     { parseIntegerIntoMember(options, &ServerCommandOptions::port, value); }},
     {"--bind",
-     [](ServerCommandOptions& options, OptionValueText value)
-     { options.bindMode = std::string {value.rawText}; }},
+     [](ServerCommandOptions& options, OptionToken value)
+     { options.bindMode = std::string {value.text}; }},
     {"--model",
-     [](ServerCommandOptions& options, OptionValueText value)
-     { options.modelName = std::string {value.rawText}; }},
+     [](ServerCommandOptions& options, OptionToken value)
+     { options.modelName = std::string {value.text}; }},
     {"--max-batch-size",
-     [](ServerCommandOptions& options, OptionValueText value)
-     { setIntegerOption(options, options.maxBatchSize, value); }},
+     [](ServerCommandOptions& options, OptionToken value)
+     {
+         parseIntegerIntoMember(options, &ServerCommandOptions::maxBatchSize, value);
+     }},
     {"--max-wait-ms",
-     [](ServerCommandOptions& options, OptionValueText value)
-     { setIntegerOption(options, options.maxWaitMilliseconds, value); }},
+     [](ServerCommandOptions& options, OptionToken value)
+     {
+         parseIntegerIntoMember(
+             options, &ServerCommandOptions::maxWaitMilliseconds, value);
+     }},
     {"--max-queue-depth",
-     [](ServerCommandOptions& options, OptionValueText value)
-     { setIntegerOption(options, options.maxQueueDepth, value); }},
+     [](ServerCommandOptions& options, OptionToken value)
+     {
+         parseIntegerIntoMember(
+             options, &ServerCommandOptions::maxQueueDepth, value);
+     }},
     {"--samplerSteps",
-     [](ServerCommandOptions& options, OptionValueText value)
-     { setIntegerOption(options, options.samplerSteps, value); }},
+     [](ServerCommandOptions& options, OptionToken value)
+     {
+         parseIntegerIntoMember(options, &ServerCommandOptions::samplerSteps, value);
+     }},
     {"--sampler-steps",
-     [](ServerCommandOptions& options, OptionValueText value)
-     { setIntegerOption(options, options.samplerSteps, value); }},
+     [](ServerCommandOptions& options, OptionToken value)
+     {
+         parseIntegerIntoMember(options, &ServerCommandOptions::samplerSteps, value);
+     }},
     {"--threads",
-     [](ServerCommandOptions& options, OptionValueText value)
-     { setIntegerOption(options, options.httpThreads, value); }},
+     [](ServerCommandOptions& options, OptionToken value)
+     {
+         parseIntegerIntoMember(options, &ServerCommandOptions::httpThreads, value);
+     }},
 });
 
-std::optional<ServerOptionSpec> findServerOptionSpec(std::string_view flagName)
+bool applyFlagWithValue(ServerCommandOptions& options,
+                        OptionToken flagToken,
+                        OptionToken valueToken)
 {
-    for (const auto& spec: serverOptionTable)
+    const auto matched =
+        std::ranges::find_if(serverOptionTable,
+                             [&](const ServerOptionSpec& spec)
+                             { return spec.flagName == flagToken.text; });
+
+    if (matched == serverOptionTable.end())
     {
-        if (spec.flagName == flagName)
-        {
-            return spec;
-        }
+        options.hasParseFailure = true;
+        return false;
     }
 
-    return std::nullopt;
+    matched->apply(options, valueToken);
+    return true;
 }
 
 ServerCommandOptions parseServerCommandOptions(CommandArgumentView arguments)
@@ -141,39 +156,37 @@ ServerCommandOptions parseServerCommandOptions(CommandArgumentView arguments)
 
     for (auto index = 1; index < arguments.count; ++index)
     {
-        const auto spec = findServerOptionSpec(arguments.values[index]);
-
-        if (!spec.has_value())
-        {
-            options.hasParseFailure = true;
-            continue;
-        }
-
         if (index + 1 >= arguments.count)
         {
             options.hasParseFailure = true;
             break;
         }
 
-        spec->apply(options, {arguments.values[++index]});
+        const auto flagToken = OptionToken {arguments.values[index]};
+        const auto valueToken = OptionToken {arguments.values[index + 1]};
+
+        if (applyFlagWithValue(options, flagToken, valueToken))
+        {
+            ++index;
+        }
     }
 
     return options;
 }
 
-bool isValidPortNumber(int portNumber)
+bool hasValidPortNumber(const ServerCommandOptions& options)
 {
-    return portNumber >= minimumListenPort && portNumber <= maximumListenPort;
+    return options.port >= minimumListenPort && options.port <= maximumListenPort;
 }
 
-bool isSupportedModelChoice(std::string_view modelName)
+bool hasSupportedModelChoice(const ServerCommandOptions& options)
 {
-    return modelName == "small" || modelName == "medium";
+    return options.modelName == "small" || options.modelName == "medium";
 }
 
-bool isSupportedBindMode(std::string_view bindMode)
+bool hasSupportedBindMode(const ServerCommandOptions& options)
 {
-    return bindMode == "loopback" || bindMode == "any";
+    return options.bindMode == "loopback" || options.bindMode == "any";
 }
 
 bool hasValidBatcherLimits(const ServerCommandOptions& options)
@@ -199,19 +212,19 @@ bool validateServerCommandOptions(const ServerCommandOptions& options)
         return false;
     }
 
-    if (!isSupportedModelChoice(options.modelName))
+    if (!hasSupportedModelChoice(options))
     {
         std::fprintf(stderr, "--model must be small or medium.\n");
         return false;
     }
 
-    if (!isSupportedBindMode(options.bindMode))
+    if (!hasSupportedBindMode(options))
     {
         std::fprintf(stderr, "--bind must be loopback or any.\n");
         return false;
     }
 
-    if (!isValidPortNumber(options.port))
+    if (!hasValidPortNumber(options))
     {
         std::fprintf(stderr, "--port must be between 0 and 65535.\n");
         return false;

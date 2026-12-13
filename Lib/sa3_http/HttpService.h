@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace eacp::SA3Http
 {
@@ -21,6 +22,9 @@ inline constexpr auto defaultHttpSamplerSteps = 8;
 inline constexpr auto defaultMaxClipsPerRequest = 64;
 inline constexpr auto defaultClipDurationSeconds = 8.0f;
 inline constexpr auto maxClipDurationSeconds = 60.0f;
+inline constexpr auto defaultUploadContentType = std::string_view {"audio/flac"};
+inline constexpr auto defaultUploadMaxAttempts = 3;
+inline constexpr auto defaultUploadTimeoutMilliseconds = 30000;
 
 using BatcherConfig = SA3Pipeline::BatcherSettings;
 
@@ -34,6 +38,9 @@ struct GenerateRequestBody
     std::optional<std::uint64_t> seed;
     EA::Vector<std::uint64_t> seeds;
     std::optional<int> samplerSteps;
+    std::optional<std::string> uploadUrl;
+    EA::Vector<std::string> uploadUrls;
+    std::optional<std::string> uploadContentType;
 
     MIRO_REFLECT_MEMBERS(prompt,
                          "prompt",
@@ -50,7 +57,30 @@ struct GenerateRequestBody
                          seeds,
                          "seeds",
                          samplerSteps,
-                         "samplerSteps");
+                         "samplerSteps",
+                         uploadUrl,
+                         "uploadUrl",
+                         uploadUrls,
+                         "uploadUrls",
+                         uploadContentType,
+                         "uploadContentType");
+};
+
+struct UploadedClipReceipt
+{
+    std::uint64_t seed = 0;
+    int sampleRate = 0;
+    std::uint64_t flacBytes = 0;
+
+    MIRO_REFLECT_MEMBERS(
+        seed, "seed", sampleRate, "sampleRate", flacBytes, "flacBytes");
+};
+
+struct UploadResponseBody
+{
+    EA::Vector<UploadedClipReceipt> clips;
+
+    MIRO_REFLECT_MEMBERS(clips, "clips");
 };
 
 struct HttpServiceConfig

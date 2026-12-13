@@ -3,6 +3,7 @@
 
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/Network/HTTPServer/ResponseBuilders.h>
+#include <sa3_codec/FlacFile.h>
 #include <sa3_ml/Tensor/StorageReuse.h>
 
 #include <algorithm>
@@ -18,17 +19,25 @@ namespace eacp::SA3Http
 namespace
 {
 constexpr auto httpStatusOk = 200;
+constexpr auto httpStatusSuccessMax = 299;
 constexpr auto httpStatusBadRequest = 400;
 constexpr auto httpStatusInternalServerError = 500;
+constexpr auto httpStatusBadGateway = 502;
 constexpr auto httpStatusServiceUnavailable = 503;
+constexpr auto httpStatusServerErrorMax = 599;
 
 constexpr auto minimumHttpThreadPoolSize = 32;
 constexpr auto threadPoolPerBatchMultiplier = 2;
 constexpr auto minimumClipCount = 1;
 constexpr auto minimumSamplerSteps = 1;
+constexpr auto firstUploadAttempt = 1;
+constexpr auto uploadRetryBackoffBaseMilliseconds = 100;
 constexpr auto upperSeedWordBitShift = 32u;
 constexpr auto serverScratchBudgetBytes = 8ll * 1024 * 1024 * 1024;
 constexpr auto healthBodyText = std::string_view {"ok\n"};
+constexpr auto jsonContentType = std::string_view {"application/json"};
+constexpr auto httpSchemePrefix = std::string_view {"http://"};
+constexpr auto httpsSchemePrefix = std::string_view {"https://"};
 
 struct ClipExpansionSlot
 {
@@ -36,9 +45,30 @@ struct ClipExpansionSlot
     std::uint64_t fallbackBaseSeed = 0;
 };
 
+struct UploadTargetPlan
+{
+    EA::Vector<std::string> urls;
+    std::string contentType;
+};
+
 struct ParsedGeneratePlan
 {
     std::optional<EA::Vector<SA3Pipeline::Request>> requests;
+    UploadTargetPlan upload;
+    std::string errorMessage;
+};
+
+struct ClipUploadTarget
+{
+    std::string url;
+    std::string contentType;
+    int clipIndex = 0;
+    std::uint64_t seed = 0;
+};
+
+struct ClipUploadOutcome
+{
+    std::optional<UploadedClipReceipt> receipt;
     std::string errorMessage;
 };
 
@@ -150,6 +180,81 @@ std::string validateBatchCountFields(const GenerateRequestBody& body,
     return {};
 }
 
+bool hasAllHttpUrls(const EA::Vector<std::string>& urls)
+{
+    for (const auto& entry: urls)
+    {
+        const auto isHttp = entry.starts_with(httpSchemePrefix)
+                            || entry.starts_with(httpsSchemePrefix);
+
+        if (!isHttp)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+std::string validateSingleUploadUrl(const GenerateRequestBody& body)
+{
+    if (calculateResolvedClipCount(body) != minimumClipCount)
+    {
+        return "uploadUrl requires a single clip; use uploadUrls for batches";
+    }
+
+    const auto& url = *body.uploadUrl;
+    const auto isHttp =
+        url.starts_with(httpSchemePrefix) || url.starts_with(httpsSchemePrefix);
+
+    if (!isHttp)
+    {
+        return "uploadUrl must start with http:// or https://";
+    }
+
+    return {};
+}
+
+std::string validateBatchUploadUrls(const GenerateRequestBody& body)
+{
+    if (body.uploadUrls.size() != calculateResolvedClipCount(body))
+    {
+        return "uploadUrls length must match requested clip count";
+    }
+
+    if (!hasAllHttpUrls(body.uploadUrls))
+    {
+        return "Every entry in uploadUrls must start with http:// or https://";
+    }
+
+    return {};
+}
+
+std::string validateUploadFields(const GenerateRequestBody& body)
+{
+    if (body.uploadUrl.has_value() && !body.uploadUrls.empty())
+    {
+        return "Request must not set both uploadUrl and uploadUrls";
+    }
+
+    if (body.uploadContentType.has_value() && body.uploadContentType->empty())
+    {
+        return "uploadContentType must not be empty";
+    }
+
+    if (body.uploadUrl.has_value())
+    {
+        return validateSingleUploadUrl(body);
+    }
+
+    if (!body.uploadUrls.empty())
+    {
+        return validateBatchUploadUrls(body);
+    }
+
+    return {};
+}
+
 std::string validateGenerateRequestBody(const GenerateRequestBody& body,
                                         const HttpServiceConfig& config)
 {
@@ -186,7 +291,32 @@ std::string validateGenerateRequestBody(const GenerateRequestBody& body,
         return "samplerSteps must be at least 1";
     }
 
-    return {};
+    return validateUploadFields(body);
+}
+
+UploadTargetPlan resolveUploadTargetPlan(const GenerateRequestBody& body)
+{
+    auto uploadPlan = UploadTargetPlan {
+        .urls = {},
+        .contentType =
+            body.uploadContentType.value_or(std::string {defaultUploadContentType}),
+    };
+
+    if (body.uploadUrl.has_value())
+    {
+        uploadPlan.urls.add(*body.uploadUrl);
+    }
+    else if (!body.uploadUrls.empty())
+    {
+        uploadPlan.urls = body.uploadUrls;
+    }
+
+    return uploadPlan;
+}
+
+bool hasUploadTargets(const UploadTargetPlan& upload)
+{
+    return !upload.urls.empty();
 }
 
 std::uint64_t drawRandomSeed64()
@@ -301,6 +431,7 @@ ParsedGeneratePlan parseGenerateRequest(const HTTP::Request& httpRequest,
     }
 
     return {.requests = expandGenerateRequests(requestBody, config),
+            .upload = resolveUploadTargetPlan(requestBody),
             .errorMessage = {}};
 }
 
@@ -400,6 +531,124 @@ HTTP::Response
                                      gzipped.getSize()},
                         std::string {wavPackGzipContentType});
     response.setHeader("X-Clip-Count", std::to_string(packedClips.size()));
+    response.setHeader("X-Base-Seed", std::to_string(requests.front().seed));
+    return response;
+}
+
+bool isUploadSuccessResponse(const HTTP::Response& response)
+{
+    return response.error.empty() && response.statusCode >= httpStatusOk
+           && response.statusCode <= httpStatusSuccessMax;
+}
+
+bool isRetryableUploadResponse(const HTTP::Response& response)
+{
+    const auto isServerError = response.statusCode >= httpStatusInternalServerError
+                               && response.statusCode <= httpStatusServerErrorMax;
+    return !response.error.empty() || isServerError;
+}
+
+std::string formatUploadFailureMessage(const ClipUploadTarget& target,
+                                       const HTTP::Response& response)
+{
+    const auto prefix =
+        "Failed to upload clip " + std::to_string(target.clipIndex) + ": ";
+
+    if (!response.error.empty())
+    {
+        return prefix + response.error;
+    }
+
+    return prefix + "HTTP " + std::to_string(response.statusCode);
+}
+
+HTTP::Response sendPutUploadWithRetries(const ClipUploadTarget& target,
+                                        const EA::Vector<std::uint8_t>& flacBytes)
+{
+    auto putRequest = HTTP::Request {target.url};
+    putRequest.type = "PUT";
+    putRequest.headers["Content-Type"] = target.contentType;
+    putRequest.body.assign(reinterpret_cast<const char*>(flacBytes.data()),
+                           flacBytes.getSize());
+    putRequest.timeout = Time::MS {defaultUploadTimeoutMilliseconds};
+
+    auto lastResponse = HTTP::Response {};
+
+    for (auto attempt = firstUploadAttempt; attempt <= defaultUploadMaxAttempts;
+         ++attempt)
+    {
+        lastResponse = putRequest.perform();
+
+        if (isUploadSuccessResponse(lastResponse))
+        {
+            return lastResponse;
+        }
+
+        if (!isRetryableUploadResponse(lastResponse)
+            || attempt == defaultUploadMaxAttempts)
+        {
+            return lastResponse;
+        }
+
+        Time::sleep(Time::MS {uploadRetryBackoffBaseMilliseconds * attempt});
+    }
+
+    return lastResponse;
+}
+
+ClipUploadOutcome uploadFlacClipWithRetries(const SA3Codec::StereoWaveform& waveform,
+                                            const ClipUploadTarget& target)
+{
+    const auto flacBytes =
+        SA3Codec::encodeFlacBytes(waveform, SA3Pipeline::sampleRate);
+    const auto response = sendPutUploadWithRetries(target, flacBytes);
+
+    if (!isUploadSuccessResponse(response))
+    {
+        return {.receipt = std::nullopt,
+                .errorMessage = formatUploadFailureMessage(target, response)};
+    }
+
+    const auto receipt = UploadedClipReceipt {
+        .seed = target.seed,
+        .sampleRate = SA3Pipeline::sampleRate,
+        .flacBytes = static_cast<std::uint64_t>(flacBytes.getSize()),
+    };
+    return {.receipt = receipt, .errorMessage = {}};
+}
+
+HTTP::Response
+    buildUploadSuccessResponse(std::span<const SA3Pipeline::Request> requests,
+                               std::span<const SA3Codec::StereoWaveform> waveforms,
+                               const UploadTargetPlan& upload)
+{
+    auto receiptBody = UploadResponseBody {};
+    receiptBody.clips.reserve(static_cast<int>(waveforms.size()));
+
+    for (auto index = std::size_t {0}; index < waveforms.size(); ++index)
+    {
+        const auto clipIndex = static_cast<int>(index);
+        const auto target = ClipUploadTarget {
+            .url = upload.urls[clipIndex],
+            .contentType = upload.contentType,
+            .clipIndex = clipIndex,
+            .seed = requests[index].seed,
+        };
+        const auto outcome = uploadFlacClipWithRetries(waveforms[index], target);
+
+        if (!outcome.receipt.has_value())
+        {
+            return buildErrorResponse(httpStatusBadGateway, outcome.errorMessage);
+        }
+
+        receiptBody.clips.add(*outcome.receipt);
+    }
+
+    auto response = HTTP::Response {};
+    response.statusCode = httpStatusOk;
+    response.setContent(Miro::toJSONString(receiptBody),
+                        std::string {jsonContentType});
+    response.setHeader("X-Clip-Count", std::to_string(receiptBody.clips.size()));
     response.setHeader("X-Base-Seed", std::to_string(requests.front().seed));
     return response;
 }
@@ -539,6 +788,12 @@ HTTP::Response HttpService::handleGenerateRoute(const HTTP::Request& httpRequest
 
     const auto waveformsSpan = std::span<const SA3Codec::StereoWaveform> {
         outcome.waveforms->data(), outcome.waveforms->getSize()};
+
+    if (hasUploadTargets(plan.upload))
+    {
+        return buildUploadSuccessResponse(requestsSpan, waveformsSpan, plan.upload);
+    }
+
     return buildWavPackSuccessResponse(requestsSpan, waveformsSpan);
 }
 } // namespace eacp::SA3Http

@@ -1,5 +1,6 @@
 #include <NanoTest/NanoTest.h>
 
+#include <sa3_codec/FlacFile.h>
 #include <sa3_codec/WavFile.h>
 #include <sa3_http/HttpService.h>
 #include <sa3_http/WavPack.h>
@@ -36,7 +37,21 @@ using namespace eacp::SA3Http;
 constexpr auto ephemeralPort = 0;
 constexpr auto httpStatusOk = 200;
 constexpr auto httpStatusBadRequest = 400;
+constexpr auto httpStatusForbidden = 403;
+constexpr auto httpStatusInternalServerError = 500;
+constexpr auto httpStatusBadGateway = 502;
 constexpr auto httpStatusServiceUnavailable = 503;
+
+constexpr auto flacMagicByteCount = std::size_t {4};
+constexpr auto flacMagicByteZero = std::uint8_t {'f'};
+constexpr auto flacMagicByteOne = std::uint8_t {'L'};
+constexpr auto flacMagicByteTwo = std::uint8_t {'a'};
+constexpr auto flacMagicByteThree = std::uint8_t {'C'};
+constexpr auto pcm16MaxMagnitude = 32767.0f;
+constexpr auto pcm16Tolerance = 1.0f / pcm16MaxMagnitude;
+constexpr auto uploadBatchClipCount = 2;
+constexpr auto uploadBaseSeed = std::uint64_t {42};
+constexpr auto mockBucketThreadPoolSize = 4;
 
 constexpr auto gzipMagicFirst = std::uint8_t {0x1f};
 constexpr auto gzipMagicSecond = std::uint8_t {0x8b};
@@ -638,5 +653,268 @@ auto tHttpServiceStatusCodesAndOverflow =
     service.stop();
 
     check(completed);
+};
+
+struct MockPutRouteSpec
+{
+    std::string path;
+    int responseStatusCode = httpStatusOk;
+};
+
+struct CapturedPutUpload
+{
+    std::string contentType;
+    std::string body;
+    int requestCount = 0;
+};
+
+class MockPutBucket
+{
+public:
+    MockPutBucket()
+        : server(HTTP::ServerOptions {
+              .threading = HTTP::ServerThreadingMode::ThreadPool,
+              .threadPoolSize = mockBucketThreadPoolSize,
+              .bindTo = BindInterface::loopback,
+          })
+    {
+    }
+
+    void addPutRoute(const MockPutRouteSpec& route)
+    {
+        server.put(route.path,
+                   [this, route](const HTTP::Request& request)
+                   {
+                       recordPut(route.path, request);
+                       auto response = HTTP::Response {};
+                       response.statusCode = route.responseStatusCode;
+                       return response;
+                   });
+    }
+
+    bool listen() { return server.listen(ephemeralPort); }
+
+    void stop() { server.stop(); }
+
+    [[nodiscard]] LoopbackEndpoint endpoint() const
+    {
+        return LoopbackEndpoint {.port = server.boundPort()};
+    }
+
+    [[nodiscard]] CapturedPutUpload snapshot(const std::string& path) const
+    {
+        auto lock = Threads::ScopedLock {mutex};
+        const auto found = uploads.find(path);
+
+        if (found == uploads.end())
+        {
+            return {};
+        }
+
+        return found->second;
+    }
+
+private:
+    void recordPut(const std::string& path, const HTTP::Request& request)
+    {
+        auto lock = Threads::ScopedLock {mutex};
+        auto& entry = uploads[path];
+        entry.contentType =
+            HTTP::findHeaderIgnoringCase(request.headers, "Content-Type");
+        entry.body = request.body;
+        ++entry.requestCount;
+    }
+
+    mutable Threads::Mutex mutex;
+    std::map<std::string, CapturedPutUpload> uploads;
+    HTTP::Server server;
+};
+
+bool hasFlacMagicHeader(const CapturedPutUpload& upload)
+{
+    if (upload.body.size() < flacMagicByteCount)
+    {
+        return false;
+    }
+
+    return static_cast<std::uint8_t>(upload.body[0]) == flacMagicByteZero
+           && static_cast<std::uint8_t>(upload.body[1]) == flacMagicByteOne
+           && static_cast<std::uint8_t>(upload.body[2]) == flacMagicByteTwo
+           && static_cast<std::uint8_t>(upload.body[3]) == flacMagicByteThree;
+}
+
+bool areWaveformsCloseWithinPcm16(const SA3Codec::StereoWaveform& actual,
+                                  const SA3Codec::StereoWaveform& expected)
+{
+    if (actual.left.size() != expected.left.size()
+        || actual.right.size() != expected.right.size())
+    {
+        return false;
+    }
+
+    for (auto index = std::size_t {0}; index < expected.left.size(); ++index)
+    {
+        if (std::abs(actual.left[index] - expected.left[index]) > pcm16Tolerance
+            || std::abs(actual.right[index] - expected.right[index])
+                   > pcm16Tolerance)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool doesUploadedReceiptMatch(const CapturedPutUpload& upload,
+                              const UploadedClipReceipt& receipt,
+                              ClipSpec expectedSpec)
+{
+    const auto expectedBytes = static_cast<std::uint64_t>(upload.body.size());
+    return receipt.seed == expectedSpec.seed
+           && receipt.sampleRate == SA3Pipeline::sampleRate
+           && receipt.flacBytes == expectedBytes;
+}
+
+bool verifyUploadedFlacMatchesClip(const CapturedPutUpload& upload,
+                                   const UploadedClipReceipt& receipt,
+                                   ClipSpec expectedSpec)
+{
+    const auto hasValidPut = upload.requestCount == singleClipCount
+                             && upload.contentType == defaultUploadContentType
+                             && hasFlacMagicHeader(upload);
+
+    if (!hasValidPut || !doesUploadedReceiptMatch(upload, receipt, expectedSpec))
+    {
+        return false;
+    }
+
+    const auto* rawBytes = reinterpret_cast<const std::uint8_t*>(upload.body.data());
+    const auto decoded = SA3Codec::decodeFlacBytes(
+        std::span<const std::uint8_t> {rawBytes, upload.body.size()},
+        "uploaded-clip.flac");
+    const auto expectedWaveform = synthesizeWaveformForClip(expectedSpec);
+    return decoded.sampleRate == SA3Pipeline::sampleRate
+           && areWaveformsCloseWithinPcm16(decoded.waveform, expectedWaveform);
+}
+
+auto tHttpServiceUploadsFlacToPresignedPutUrls =
+    test("HttpService/uploadsFlacClipsToPresignedPutUrls") = []
+{
+    auto bucket = MockPutBucket {};
+    bucket.addPutRoute({.path = "/clip-0.flac", .responseStatusCode = httpStatusOk});
+    bucket.addPutRoute({.path = "/clip-1.flac", .responseStatusCode = httpStatusOk});
+    check(bucket.listen());
+    const auto bucketEndpoint = bucket.endpoint();
+
+    auto service = HttpService {emitSynthesizedBatch};
+    check(service.listen(ephemeralPort));
+    const auto serviceEndpoint = LoopbackEndpoint {.port = service.boundPort()};
+
+    const auto url0 = bucketEndpoint.urlForPath("/clip-0.flac");
+    const auto url1 = bucketEndpoint.urlForPath("/clip-1.flac");
+    const auto requestBody = "{\"prompt\":\"ambient pad\",\"batch\":2,\"seed\":42,"
+                             "\"seconds\":0.5,\"uploadUrls\":[\""
+                             + url0 + "\",\"" + url1 + "\"]}";
+
+    auto response = HTTP::Response {};
+    const auto completed = runClientWorkersAgainstEventLoop(
+        singleClipCount,
+        [&](int)
+        {
+            response = HTTP::httpRequest(
+                makeJsonPostRequest(serviceEndpoint, "/v1/generate", requestBody));
+        });
+    service.stop();
+    bucket.stop();
+
+    check(completed);
+    check(response.statusCode == httpStatusOk);
+    check(HTTP::findHeaderIgnoringCase(response.headers, "Content-Type")
+          == "application/json");
+    check(HTTP::findHeaderIgnoringCase(response.headers, "X-Clip-Count") == "2");
+    check(HTTP::findHeaderIgnoringCase(response.headers, "X-Base-Seed") == "42");
+
+    auto parsedReceipt = UploadResponseBody {};
+    Miro::fromJSON(parsedReceipt, Miro::Json::parse(response.content));
+    check(parsedReceipt.clips.size() == uploadBatchClipCount);
+
+    const auto expectedSeed0 =
+        SA3Pipeline::deriveBatchSeed({.baseSeed = uploadBaseSeed, .itemOffset = 0});
+    const auto expectedSeed1 =
+        SA3Pipeline::deriveBatchSeed({.baseSeed = uploadBaseSeed, .itemOffset = 1});
+    check(verifyUploadedFlacMatchesClip(bucket.snapshot("/clip-0.flac"),
+                                        parsedReceipt.clips[0],
+                                        {.seed = expectedSeed0}));
+    check(verifyUploadedFlacMatchesClip(bucket.snapshot("/clip-1.flac"),
+                                        parsedReceipt.clips[1],
+                                        {.seed = expectedSeed1}));
+};
+
+void checkInvalidUploadPayloadsReturn400(const LoopbackEndpoint& serviceEndpoint,
+                                         const LoopbackEndpoint& bucketEndpoint)
+{
+    const auto validUrl = bucketEndpoint.urlForPath("/unused.flac");
+    const auto invalidBodies = EA::Vector<std::string> {
+        "{\"prompt\":\"pad\",\"batch\":2,\"uploadUrl\":\"" + validUrl + "\"}",
+        "{\"prompt\":\"pad\",\"batch\":2,\"uploadUrls\":[\"" + validUrl + "\"]}",
+        "{\"prompt\":\"pad\",\"uploadUrl\":\"" + validUrl + "\",\"uploadUrls\":[\""
+            + validUrl + "\"]}",
+        "{\"prompt\":\"pad\",\"uploadUrl\":\"ftp://example.com/clip.flac\"}",
+        "{\"prompt\":\"pad\",\"uploadUrl\":\"" + validUrl
+            + "\",\"uploadContentType\":\"\"}",
+    };
+
+    for (const auto& body: invalidBodies)
+    {
+        const auto response = HTTP::httpRequest(
+            makeJsonPostRequest(serviceEndpoint, "/v1/generate", body));
+        check(response.statusCode == httpStatusBadRequest);
+    }
+}
+
+auto tHttpServiceValidatesUploadUrlsAndReportsFailures =
+    test("HttpService/validatesUploadUrlsAndReportsUploadFailure") = []
+{
+    auto bucket = MockPutBucket {};
+    bucket.addPutRoute({.path = "/fail-500.flac",
+                        .responseStatusCode = httpStatusInternalServerError});
+    bucket.addPutRoute(
+        {.path = "/fail-403.flac", .responseStatusCode = httpStatusForbidden});
+    check(bucket.listen());
+    const auto bucketEndpoint = bucket.endpoint();
+
+    auto service = HttpService {emitSynthesizedBatch};
+    check(service.listen(ephemeralPort));
+    const auto serviceEndpoint = LoopbackEndpoint {.port = service.boundPort()};
+
+    auto serverErrorResponse = HTTP::Response {};
+    auto forbiddenResponse = HTTP::Response {};
+    const auto completed = runClientWorkersAgainstEventLoop(
+        singleClipCount,
+        [&](int)
+        {
+            checkInvalidUploadPayloadsReturn400(serviceEndpoint, bucketEndpoint);
+
+            const auto fail500Body = "{\"prompt\":\"pad\",\"uploadUrl\":\""
+                                     + bucketEndpoint.urlForPath("/fail-500.flac")
+                                     + "\"}";
+            serverErrorResponse = HTTP::httpRequest(
+                makeJsonPostRequest(serviceEndpoint, "/v1/generate", fail500Body));
+
+            const auto fail403Body = "{\"prompt\":\"pad\",\"uploadUrl\":\""
+                                     + bucketEndpoint.urlForPath("/fail-403.flac")
+                                     + "\"}";
+            forbiddenResponse = HTTP::httpRequest(
+                makeJsonPostRequest(serviceEndpoint, "/v1/generate", fail403Body));
+        });
+    service.stop();
+    bucket.stop();
+
+    check(completed);
+    check(serverErrorResponse.statusCode == httpStatusBadGateway);
+    check(bucket.snapshot("/fail-500.flac").requestCount
+          == defaultUploadMaxAttempts);
+    check(forbiddenResponse.statusCode == httpStatusBadGateway);
+    check(bucket.snapshot("/fail-403.flac").requestCount == singleClipCount);
 };
 } // namespace SA3HttpTests

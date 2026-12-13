@@ -16,10 +16,11 @@ Flags: `--model small|medium` (default `small`), `--prompt`, `--batch`,
 `random`, which prints the one it picked), `--samplerSteps` (default 8),
 `--output`, `--output-dir` (places relative output files inside that directory,
 creating parent directories as needed), and `--fetch-only`, which fetches the
-model's checkpoints and exits. `just create --prompt "lofi house loop" --batch
-4 --output-dir out` builds `Sa3Cli` and forwards every flag to it. More
-`--samplerSteps` trades time for quality; the medium model at 50 steps makes
-30 s in about 10 s on an M5 Max.
+model's checkpoints and exits. `just run <app>` builds and launches any desktop
+target under `Apps/` (`just run Sa3Cli`, `just run Sa3Http`, `just run
+Sa3Codec`), and `just create --prompt "lofi house loop" --batch 4 --output-dir
+out` is shorthand for `Sa3Cli`. More `--samplerSteps` trades time for quality;
+the medium model at 50 steps makes 30 s in about 10 s on an M5 Max.
 
 ## Sa3Codec
 
@@ -63,19 +64,26 @@ curl -sf http://127.0.0.1:8080/v1/generate \
 `loopback`), `--model small|medium` (default `small`), `--max-batch-size`
 (default 8), `--max-wait-ms` (default 25), `--max-queue-depth` (default 64),
 `--samplerSteps` or `--sampler-steps` (default 8), and `--threads` (default 0,
-sized automatically). `GET /health` and `GET /v1/health` return `ok`. `POST
-/generate` and `POST /v1/generate` accept a JSON object with `prompt` or
+sized automatically). `GET /health` and `GET /v1/health` return `ok`. `POST /generate` and `POST /v1/generate` accept a JSON object with `prompt` or
 `prompts`, optional `batch`, `seconds` (default 8), `secondsTotal`, `seed` or
-`seeds`, and `samplerSteps`, returning HTTP 400 on invalid input and HTTP 503
-when the batcher queue is full.
+`seeds`, `samplerSteps`, and optional presigned `PUT` targets (`uploadUrl` for a
+single clip, `uploadUrls` matching the clip count for batches, and
+`uploadContentType`, default `audio/flac`), returning HTTP 400 on invalid input
+and HTTP 503 when the batcher queue is full.
 
-Successful generation responds with `Content-Type:
+Without upload URLs, successful generation responds with `Content-Type:
 application/x-sa3-wav-pack+gzip`, `X-Clip-Count`, and `X-Base-Seed`. The body
 is an RFC 1952 gzip member whose uncompressed payload uses the little-endian
 `SA3W` version 1 framing: 4-byte ASCII magic `"SA3W"`, `uint32` format version
 (`1`), and `uint32` `clipCount`, followed by `clipCount` records each storing
 `uint64` `seed`, `uint32` `sampleRate`, `uint32` `wavByteCount`, and
 `wavByteCount` bytes of complete 16-bit stereo RIFF `WAVE` audio.
+
+When `uploadUrl` or `uploadUrls` is set, `Sa3Http` encodes each clip as 16-bit
+stereo FLAC, uploads it via HTTP `PUT` (retrying transport errors and 5xx
+responses up to three times, returning HTTP 502 on failure), and responds with
+`Content-Type: application/json`, `X-Clip-Count`, `X-Base-Seed`, and a JSON
+receipt `{"clips":[{"seed":...,"sampleRate":44100,"flacBytes":...}]}`.
 
 ## eacp
 

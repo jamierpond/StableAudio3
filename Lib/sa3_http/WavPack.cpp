@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -16,9 +17,6 @@ namespace
 {
 constexpr auto wavPackMagicText = std::string_view {"SA3W"};
 constexpr auto magicByteCount = std::size_t {4};
-constexpr auto uint16ByteCount = std::size_t {2};
-constexpr auto uint32ByteCount = std::size_t {4};
-constexpr auto uint64ByteCount = std::size_t {8};
 constexpr auto packHeaderByteCount = std::size_t {12};
 constexpr auto clipRecordHeaderByteCount = std::size_t {16};
 constexpr auto bitsPerByte = std::size_t {8};
@@ -58,14 +56,10 @@ struct BinaryCursor
     }
 };
 
-struct LittleEndianUint32
+template <std::unsigned_integral WordType>
+struct LittleEndianWord
 {
-    std::uint32_t value = 0;
-};
-
-struct LittleEndianUint64
-{
-    std::uint64_t value = 0;
+    WordType value = 0;
 };
 
 struct ClipRecordHeader
@@ -114,29 +108,17 @@ void appendRawByteSpan(EA::Vector<std::uint8_t>& destination,
     std::memcpy(destination.data() + previousSize, source.data(), source.size());
 }
 
-void appendLittleEndianUint32(EA::Vector<std::uint8_t>& destination,
-                              LittleEndianUint32 word)
+template <std::unsigned_integral WordType>
+void appendLittleEndianWord(EA::Vector<std::uint8_t>& destination,
+                            LittleEndianWord<WordType> word)
 {
-    auto encoded = std::array<std::uint8_t, uint32ByteCount> {};
+    constexpr auto wordByteCount = sizeof(WordType);
+    auto encoded = std::array<std::uint8_t, wordByteCount> {};
 
-    for (auto byteIndex = std::size_t {0}; byteIndex < uint32ByteCount; ++byteIndex)
+    for (auto byteIndex = std::size_t {0}; byteIndex < wordByteCount; ++byteIndex)
     {
         const auto shifted =
             static_cast<std::uint64_t>(word.value) >> (byteIndex * bitsPerByte);
-        encoded[byteIndex] = static_cast<std::uint8_t>(shifted & lowByteMask);
-    }
-
-    appendRawByteSpan(destination, encoded);
-}
-
-void appendLittleEndianUint64(EA::Vector<std::uint8_t>& destination,
-                              LittleEndianUint64 word)
-{
-    auto encoded = std::array<std::uint8_t, uint64ByteCount> {};
-
-    for (auto byteIndex = std::size_t {0}; byteIndex < uint64ByteCount; ++byteIndex)
-    {
-        const auto shifted = word.value >> (byteIndex * bitsPerByte);
         encoded[byteIndex] = static_cast<std::uint8_t>(shifted & lowByteMask);
     }
 
@@ -157,41 +139,17 @@ std::span<const std::uint8_t> takeCursorBytes(BinaryCursor& cursor,
     return slice;
 }
 
-std::uint16_t readLittleEndianUint16(BinaryCursor& cursor,
-                                     std::string_view errorMessage)
+template <std::unsigned_integral WordType>
+WordType readLittleEndianWord(BinaryCursor& cursor, std::string_view errorMessage)
 {
-    const auto bytes = takeCursorBytes(cursor, uint16ByteCount, errorMessage);
-    const auto lowByte = static_cast<std::uint16_t>(bytes[0]);
-    const auto highByte = static_cast<std::uint16_t>(
-        static_cast<std::uint16_t>(bytes[1]) << bitsPerByte);
-    return static_cast<std::uint16_t>(lowByte | highByte);
-}
+    constexpr auto wordByteCount = sizeof(WordType);
+    const auto bytes = takeCursorBytes(cursor, wordByteCount, errorMessage);
+    auto value = WordType {0};
 
-std::uint32_t readLittleEndianUint32(BinaryCursor& cursor,
-                                     std::string_view errorMessage)
-{
-    const auto bytes = takeCursorBytes(cursor, uint32ByteCount, errorMessage);
-    auto value = std::uint32_t {0};
-
-    for (auto byteIndex = std::size_t {0}; byteIndex < uint32ByteCount; ++byteIndex)
-    {
-        const auto byteWord = static_cast<std::uint32_t>(bytes[byteIndex]);
-        value |= byteWord << (byteIndex * bitsPerByte);
-    }
-
-    return value;
-}
-
-std::uint64_t readLittleEndianUint64(BinaryCursor& cursor,
-                                     std::string_view errorMessage)
-{
-    const auto bytes = takeCursorBytes(cursor, uint64ByteCount, errorMessage);
-    auto value = std::uint64_t {0};
-
-    for (auto byteIndex = std::size_t {0}; byteIndex < uint64ByteCount; ++byteIndex)
+    for (auto byteIndex = std::size_t {0}; byteIndex < wordByteCount; ++byteIndex)
     {
         const auto byteWord = static_cast<std::uint64_t>(bytes[byteIndex]);
-        value |= byteWord << (byteIndex * bitsPerByte);
+        value |= static_cast<WordType>(byteWord << (byteIndex * bitsPerByte));
     }
 
     return value;
@@ -236,9 +194,9 @@ void appendClipRecord(EA::Vector<std::uint8_t>& buffer, const PackedWavClip& cli
     const auto wavSpan = std::span<const std::uint8_t> {clip.wavBytes.data(),
                                                         clip.wavBytes.getSize()};
 
-    appendLittleEndianUint64(buffer, {clip.seed});
-    appendLittleEndianUint32(buffer, {sampleRateWord});
-    appendLittleEndianUint32(buffer, {wavByteCountWord});
+    appendLittleEndianWord<std::uint64_t>(buffer, {clip.seed});
+    appendLittleEndianWord<std::uint32_t>(buffer, {sampleRateWord});
+    appendLittleEndianWord<std::uint32_t>(buffer, {wavByteCountWord});
     appendRawByteSpan(buffer, wavSpan);
 }
 
@@ -255,27 +213,28 @@ std::uint32_t parseWavPackHeaderClipCount(BinaryCursor& cursor)
             "Packed WAV stream does not begin with SA3W magic"};
     }
 
-    const auto formatVersion =
-        readLittleEndianUint32(cursor, "Truncated version in SA3W header");
+    const auto formatVersion = readLittleEndianWord<std::uint32_t>(
+        cursor, "Truncated version in SA3W header");
 
     if (formatVersion != wavPackFormatVersion)
     {
         throw std::runtime_error {"Unsupported SA3W format version"};
     }
 
-    return readLittleEndianUint32(cursor, "Truncated clip count in SA3W header");
+    return readLittleEndianWord<std::uint32_t>(
+        cursor, "Truncated clip count in SA3W header");
 }
 
 ClipRecordHeader readClipRecordHeader(BinaryCursor& cursor)
 {
     constexpr auto maxPositiveInt =
         static_cast<std::uint32_t>(std::numeric_limits<int>::max());
-    const auto seed =
-        readLittleEndianUint64(cursor, "Truncated clip seed in SA3W stream");
-    const auto rawSampleRate =
-        readLittleEndianUint32(cursor, "Truncated clip sample rate in SA3W stream");
-    const auto wavByteCount =
-        readLittleEndianUint32(cursor, "Truncated clip byte count in SA3W stream");
+    const auto seed = readLittleEndianWord<std::uint64_t>(
+        cursor, "Truncated clip seed in SA3W stream");
+    const auto rawSampleRate = readLittleEndianWord<std::uint32_t>(
+        cursor, "Truncated clip sample rate in SA3W stream");
+    const auto wavByteCount = readLittleEndianWord<std::uint32_t>(
+        cursor, "Truncated clip byte count in SA3W stream");
 
     if (rawSampleRate == 0 || rawSampleRate > maxPositiveInt)
     {
@@ -327,7 +286,7 @@ void skipOptionalGzipHeaderFields(BinaryCursor& headerCursor, std::uint8_t flags
 {
     if ((flags & gzipFlagExtraField) != 0)
     {
-        const auto extraLength = readLittleEndianUint16(
+        const auto extraLength = readLittleEndianWord<std::uint16_t>(
             headerCursor, "Truncated FEXTRA length in gzip header");
         takeCursorBytes(headerCursor,
                         static_cast<std::size_t>(extraLength),
@@ -349,8 +308,8 @@ void skipOptionalGzipHeaderFields(BinaryCursor& headerCursor, std::uint8_t flags
     if ((flags & gzipFlagHeaderCrc) != 0)
     {
         const auto headerByteLength = headerCursor.offset;
-        const auto expectedHeaderCrc =
-            readLittleEndianUint16(headerCursor, "Truncated FHCRC in gzip header");
+        const auto expectedHeaderCrc = readLittleEndianWord<std::uint16_t>(
+            headerCursor, "Truncated FHCRC in gzip header");
         const auto computedHeaderCrc = static_cast<std::uint16_t>(
             mz_crc32(MZ_CRC32_INIT, headerCursor.bytes.data(), headerByteLength)
             & gzipHeaderCrc16Mask);
@@ -398,10 +357,10 @@ GzipPayloadSlices parseGzipMemberFraming(std::span<const std::uint8_t> gzippedBy
 
     auto trailerCursor =
         BinaryCursor {.bytes = gzippedBytes.subspan(trailerOffset), .offset = 0};
-    const auto expectedCrc32 =
-        readLittleEndianUint32(trailerCursor, "Truncated CRC32 in gzip trailer");
-    const auto expectedSize =
-        readLittleEndianUint32(trailerCursor, "Truncated ISIZE in gzip trailer");
+    const auto expectedCrc32 = readLittleEndianWord<std::uint32_t>(
+        trailerCursor, "Truncated CRC32 in gzip trailer");
+    const auto expectedSize = readLittleEndianWord<std::uint32_t>(
+        trailerCursor, "Truncated ISIZE in gzip trailer");
 
     return GzipPayloadSlices {
         .deflateStream =
@@ -521,8 +480,9 @@ EA::Vector<std::uint8_t> packWavArray(std::span<const PackedWavClip> clips)
     auto packed = EA::Vector<std::uint8_t> {};
     packed.reserve(totalBytes);
     appendRawByteSpan(packed, magicSpan);
-    appendLittleEndianUint32(packed, {wavPackFormatVersion});
-    appendLittleEndianUint32(packed, {static_cast<std::uint32_t>(clips.size())});
+    appendLittleEndianWord<std::uint32_t>(packed, {wavPackFormatVersion});
+    appendLittleEndianWord<std::uint32_t>(
+        packed, {static_cast<std::uint32_t>(clips.size())});
 
     for (const auto& clip: clips)
     {
