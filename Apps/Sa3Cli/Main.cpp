@@ -46,6 +46,7 @@ struct Options
     std::optional<int> batchCount;
     int samplerSteps = defaultSamplerSteps;
     std::string model = "small";
+    std::optional<std::string> checkpointDirectory;
     bool profile = false;
     int repeat = 0;
     bool fetchOnly = false;
@@ -142,6 +143,10 @@ constexpr auto flags = std::to_array<Flag>({
      true,
      [](Options& options, RawFlagArgument value)
      { options.model = std::string {value.text}; }},
+    {"--checkpoint-dir",
+     true,
+     [](Options& options, RawFlagArgument value)
+     { options.checkpointDirectory = std::string {value.text}; }},
     {"--profile",
      false,
      [](Options& options, RawFlagArgument) { options.profile = true; }},
@@ -194,6 +199,11 @@ Options parseOptions(ArgumentSpan arguments)
     return options;
 }
 
+bool isPresentAndEmpty(const std::optional<std::string>& value)
+{
+    return value.has_value() && value->empty();
+}
+
 bool hasValidConfiguration(const Options& options)
 {
     auto knownModel = options.model == "small" || options.model == "medium";
@@ -210,9 +220,15 @@ bool hasValidConfiguration(const Options& options)
         return false;
     }
 
-    if (options.outputDirectory.has_value() && options.outputDirectory->empty())
+    if (isPresentAndEmpty(options.outputDirectory))
     {
         std::fprintf(stderr, "--output-dir must not be empty.\n");
+        return false;
+    }
+
+    if (isPresentAndEmpty(options.checkpointDirectory))
+    {
+        std::fprintf(stderr, "--checkpoint-dir must not be empty.\n");
         return false;
     }
 
@@ -230,11 +246,17 @@ const SA3Checkpoints::Repo& getCheckpointRepoForModel(const Options& options)
 }
 
 std::optional<SA3Pipeline::CheckpointFiles>
-    fetchCheckpointsOrPrintError(const SA3Checkpoints::Repo& repo)
+    resolveCheckpointsOrPrintError(const Options& options)
 {
     try
     {
-        return SA3Pipeline::fetchCheckpoints(repo);
+        if (options.checkpointDirectory.has_value())
+        {
+            return SA3Pipeline::resolveCheckpointsFromDirectory(
+                FilePath {*options.checkpointDirectory});
+        }
+
+        return SA3Pipeline::fetchCheckpoints(getCheckpointRepoForModel(options));
     }
     catch (const std::exception& error)
     {
@@ -710,7 +732,7 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    auto files = fetchCheckpointsOrPrintError(getCheckpointRepoForModel(options));
+    auto files = resolveCheckpointsOrPrintError(options);
 
     if (!files)
     {

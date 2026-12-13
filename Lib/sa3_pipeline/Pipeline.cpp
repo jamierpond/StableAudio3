@@ -1,5 +1,6 @@
 #include "Pipeline.h"
 
+#include <eacp/Core/Utils/Files.h>
 #include <eacp/GPU/Device/Device.h>
 #include <eacp/GPU/Frame/ComputePass.h>
 #include <sa3_ml/Tensor/StorageReuse.h>
@@ -10,6 +11,8 @@
 #include <cmath>
 #include <cstdio>
 #include <future>
+#include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace eacp::SA3Pipeline
@@ -21,6 +24,11 @@ namespace
 {
 constexpr auto generationScratchBudgetBytes = 8ll * 1024 * 1024 * 1024;
 constexpr auto singleClipCount = 1;
+constexpr auto modelCheckpointRelativePath = std::string_view {"model.safetensors"};
+constexpr auto tokenizerCheckpointRelativePath =
+    std::string_view {"t5gemma-b-b-ul2/tokenizer.json"};
+constexpr auto textEncoderCheckpointRelativePath =
+    std::string_view {"t5gemma-b-b-ul2/model.safetensors"};
 constexpr auto splitMix64Gamma = std::uint64_t {0x9e3779b97f4a7c15ull};
 constexpr auto splitMix64MultiplierFirst = std::uint64_t {0xbf58476d1ce4e5b9ull};
 constexpr auto splitMix64MultiplierSecond = std::uint64_t {0x94d049bb133111ebull};
@@ -326,6 +334,19 @@ void decodeGroupClips(BatchExecutionContext& context,
     std::printf("Decoding took %.2fs\n", secondsSince(start));
 }
 
+FilePath requireCheckpointFile(const FilePath& directory,
+                               std::string_view relativePath)
+{
+    const auto path = directory / relativePath;
+
+    if (!Files::isFile(path))
+    {
+        throw std::runtime_error {"Missing checkpoint file: " + path.str()};
+    }
+
+    return path;
+}
+
 void executeStepGroup(BatchExecutionContext& context, const RequestStepGroup& group)
 {
     auto promptBatch = encodeGroupPrompts(context, group);
@@ -340,12 +361,25 @@ CheckpointFiles fetchCheckpoints(const SA3Checkpoints::Repo& repo)
 {
     auto files = CheckpointFiles {};
 
-    files.model = SA3Checkpoints::fetch(repo, "model.safetensors");
-    files.tokenizer = SA3Checkpoints::fetch(repo, "t5gemma-b-b-ul2/tokenizer.json");
+    files.model =
+        SA3Checkpoints::fetch(repo, std::string {modelCheckpointRelativePath});
+    files.tokenizer =
+        SA3Checkpoints::fetch(repo, std::string {tokenizerCheckpointRelativePath});
     files.textEncoder =
-        SA3Checkpoints::fetch(repo, "t5gemma-b-b-ul2/model.safetensors");
+        SA3Checkpoints::fetch(repo, std::string {textEncoderCheckpointRelativePath});
 
     return files;
+}
+
+CheckpointFiles resolveCheckpointsFromDirectory(const FilePath& directory)
+{
+    return CheckpointFiles {
+        .model = requireCheckpointFile(directory, modelCheckpointRelativePath),
+        .tokenizer =
+            requireCheckpointFile(directory, tokenizerCheckpointRelativePath),
+        .textEncoder =
+            requireCheckpointFile(directory, textEncoderCheckpointRelativePath),
+    };
 }
 
 std::unique_ptr<Model> load(const CheckpointFiles& files,

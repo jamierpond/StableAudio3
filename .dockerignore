@@ -1,0 +1,7 @@
+build*
+.git
+.cache
+.diffview
+*.wav
+Examples/
+Benchmark/Outputs/

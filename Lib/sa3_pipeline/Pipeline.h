@@ -34,6 +34,10 @@ struct CheckpointFiles
 // Blocking; throws when a file could not be had.
 CheckpointFiles fetchCheckpoints(const SA3Checkpoints::Repo& repo);
 
+// Resolves model.safetensors and t5gemma-b-b-ul2/{tokenizer.json,model.safetensors}
+// from a local directory without network access. Throws when any file is missing.
+CheckpointFiles resolveCheckpointsFromDirectory(const FilePath& directory);
+
 // The DiT and the text encoder hold views into file, which outlives them.
 struct Model
 {

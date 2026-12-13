@@ -39,6 +39,7 @@ struct ServerCommandOptions
     int port = defaultListenPort;
     std::string bindMode = "loopback";
     std::string modelName = "small";
+    std::optional<std::string> checkpointDirectory;
     int maxBatchSize = SA3Http::defaultHttpMaxBatchSize;
     int maxWaitMilliseconds = SA3Http::defaultHttpMaxWaitMilliseconds;
     int maxQueueDepth = SA3Http::defaultHttpMaxQueueDepth;
@@ -97,6 +98,9 @@ constexpr auto serverOptionTable = std::to_array<ServerOptionSpec>({
     {"--model",
      [](ServerCommandOptions& options, OptionToken value)
      { options.modelName = std::string {value.text}; }},
+    {"--checkpoint-dir",
+     [](ServerCommandOptions& options, OptionToken value)
+     { options.checkpointDirectory = std::string {value.text}; }},
     {"--max-batch-size",
      [](ServerCommandOptions& options, OptionToken value)
      {
@@ -189,6 +193,12 @@ bool hasSupportedBindMode(const ServerCommandOptions& options)
     return options.bindMode == "loopback" || options.bindMode == "any";
 }
 
+bool hasValidCheckpointDirectory(const ServerCommandOptions& options)
+{
+    return !options.checkpointDirectory.has_value()
+           || !options.checkpointDirectory->empty();
+}
+
 bool hasValidBatcherLimits(const ServerCommandOptions& options)
 {
     if (options.maxBatchSize <= 0 || options.maxQueueDepth <= 0)
@@ -215,6 +225,12 @@ bool validateServerCommandOptions(const ServerCommandOptions& options)
     if (!hasSupportedModelChoice(options))
     {
         std::fprintf(stderr, "--model must be small or medium.\n");
+        return false;
+    }
+
+    if (!hasValidCheckpointDirectory(options))
+    {
+        std::fprintf(stderr, "--checkpoint-dir must not be empty.\n");
         return false;
     }
 
@@ -250,6 +266,18 @@ const SA3Checkpoints::Repo&
     }
 
     return SA3Checkpoints::smallMusic;
+}
+
+SA3Pipeline::CheckpointFiles
+    resolveServerCheckpoints(const ServerCommandOptions& options)
+{
+    if (options.checkpointDirectory.has_value())
+    {
+        return SA3Pipeline::resolveCheckpointsFromDirectory(
+            FilePath {*options.checkpointDirectory});
+    }
+
+    return SA3Pipeline::fetchCheckpoints(selectCheckpointRepository(options));
 }
 
 BindInterface resolveBindInterface(const ServerCommandOptions& options)
@@ -297,8 +325,7 @@ void installShutdownSignalHandlers()
 
 int runHttpServerProcess(const ServerCommandOptions& options)
 {
-    const auto checkpoints =
-        SA3Pipeline::fetchCheckpoints(selectCheckpointRepository(options));
+    const auto checkpoints = resolveServerCheckpoints(options);
     auto service = SA3Http::HttpService {
         checkpoints, options.modelName, buildHttpServiceConfig(options)};
 

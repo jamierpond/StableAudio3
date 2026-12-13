@@ -6,6 +6,7 @@
 #include <eacp/Core/Threads/Mutex.h>
 #include <eacp/Core/Threads/Thread.h>
 #include <eacp/Core/Utils/Containers.h>
+#include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Time.h>
 
 #include <cstddef>
@@ -14,6 +15,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace BatcherTests
@@ -551,5 +553,58 @@ auto tDeriveBatchSeedDeterministicallyExpandsFromBaseSeed =
             deriveBatchSeed({.baseSeed = baseSeedB, .itemOffset = index});
         check(seed != otherBase);
     }
+};
+
+class ScopedTempDirectory
+{
+public:
+    explicit ScopedTempDirectory(std::string_view prefix)
+        : directory(Files::nonexistentChild(FilePath::tempDirectory(), prefix, ""))
+    {
+        Files::createDirectories(directory);
+    }
+
+    ~ScopedTempDirectory() { Files::removeAll(directory); }
+
+    const FilePath& getPath() const { return directory; }
+
+private:
+    FilePath directory;
+};
+
+auto tResolveCheckpointsFromDirectoryFindsFilesAndRejectsMissingOnes = test(
+    "Batcher/resolveCheckpointsFromDirectoryFindsFilesAndRejectsMissingOnes") = []
+{
+    auto tempDirectory = ScopedTempDirectory {"sa3-checkpoint-dir-test-"};
+    const auto root = tempDirectory.getPath();
+    const auto expectedModel = root / "model.safetensors";
+    const auto expectedTokenizer = root / "t5gemma-b-b-ul2/tokenizer.json";
+    const auto expectedTextEncoder = root / "t5gemma-b-b-ul2/model.safetensors";
+
+    Files::writeFile(expectedModel, "model");
+    Files::writeFile(expectedTokenizer, "tokenizer");
+    Files::writeFile(expectedTextEncoder, "text-encoder");
+
+    const auto resolved = resolveCheckpointsFromDirectory(root);
+    check(resolved.model == expectedModel);
+    check(resolved.tokenizer == expectedTokenizer);
+    check(resolved.textEncoder == expectedTextEncoder);
+
+    check(Files::removeFile(expectedTokenizer));
+
+    auto missingErrorMessage = std::string {};
+
+    try
+    {
+        auto unusedCheckpoints = resolveCheckpointsFromDirectory(root);
+        check(unusedCheckpoints.model.empty());
+    }
+    catch (const std::runtime_error& error)
+    {
+        missingErrorMessage = error.what();
+    }
+
+    check(!missingErrorMessage.empty());
+    check(missingErrorMessage.find(expectedTokenizer.str()) != std::string::npos);
 };
 } // namespace BatcherTests

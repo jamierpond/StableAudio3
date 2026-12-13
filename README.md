@@ -10,8 +10,10 @@ build/Apps/Sa3Cli/Sa3Cli --model small --prompt "lofi house loop" \
       --seconds 8 --seed 42 --output out.wav
 ```
 
-Flags: `--model small|medium` (default `small`), `--prompt`, `--batch`,
-`--seconds`, `--secondsTotal` (the length the model is told, its
+Flags: `--model small|medium` (default `small`), `--checkpoint-dir` (loads
+`model.safetensors` and `t5gemma-b-b-ul2/{tokenizer.json,model.safetensors}`
+directly from a local directory without network access or `HF_TOKEN`), `--prompt`,
+`--batch`, `--seconds`, `--secondsTotal` (the length the model is told, its
 `seconds_total` conditioning; defaults to `--seconds`), `--seed` (a number, or
 `random`, which prints the one it picked), `--samplerSteps` (default 8),
 `--output`, `--output-dir` (places relative output files inside that directory,
@@ -61,10 +63,11 @@ curl -sf http://127.0.0.1:8080/v1/generate \
 ```
 
 `Sa3Http` accepts `--port` (default 8080), `--bind loopback|any` (default
-`loopback`), `--model small|medium` (default `small`), `--max-batch-size`
-(default 8), `--max-wait-ms` (default 25), `--max-queue-depth` (default 64),
-`--samplerSteps` or `--sampler-steps` (default 8), and `--threads` (default 0,
-sized automatically). `GET /health` and `GET /v1/health` return `ok`. `POST /generate` and `POST /v1/generate` accept a JSON object with `prompt` or
+`loopback`), `--model small|medium` (default `small`), `--checkpoint-dir`
+(loads checkpoints directly from a local directory without network access),
+`--max-batch-size` (default 8), `--max-wait-ms` (default 25), `--max-queue-depth`
+(default 64), `--samplerSteps` or `--sampler-steps` (default 8), and `--threads`
+(default 0, sized automatically). `GET /health` and `GET /v1/health` return `ok`. `POST /generate` and `POST /v1/generate` accept a JSON object with `prompt` or
 `prompts`, optional `batch`, `seconds` (default 8), `secondsTotal`, `seed` or
 `seeds`, `samplerSteps`, and optional presigned `PUT` targets (`uploadUrl` for a
 single clip, `uploadUrls` matching the clip count for batches, and
@@ -84,6 +87,20 @@ stereo FLAC, uploads it via HTTP `PUT` (retrying transport errors and 5xx
 responses up to three times, returning HTTP 502 on failure), and responds with
 `Content-Type: application/json`, `X-Clip-Count`, `X-Base-Seed`, and a JSON
 receipt `{"clips":[{"seed":...,"sampleRate":44100,"flacBytes":...}]}`.
+
+### Docker
+
+The root `Dockerfile` builds a multi-stage Linux image for `Sa3Http` with
+hardware Vulkan support (including `NVIDIA_DRIVER_CAPABILITIES` for NVIDIA GPUs)
+and Mesa Lavapipe as a CPU Vulkan fallback. Mount a local checkpoint directory
+at `/models/small` so weights can be updated without rebuilding the image:
+
+```bash
+docker build -t sa3-http .
+docker run --rm -p 8080:8080 \
+      -v "/path/to/small-checkpoints:/models/small:ro" \
+      sa3-http
+```
 
 ## eacp
 
