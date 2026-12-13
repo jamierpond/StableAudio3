@@ -16,7 +16,6 @@ option(SA3_ENABLE_APPS "Build the Apps/ tree" ${PROJECT_IS_TOP_LEVEL})
 option(SA3_ENABLE_TESTS "Build the Tests/ tree" ${PROJECT_IS_TOP_LEVEL})
 
 find_package(Miro REQUIRED)
-find_package(TamberTokenizers REQUIRED)
 find_package(choc REQUIRED)
 find_package(eacp REQUIRED)
 eacp_default_setup()

@@ -14,7 +14,6 @@ RUN apt-get update \
         libfontconfig-dev \
         libfreetype-dev \
         libharfbuzz-dev \
-        libvulkan1 \
         libwayland-bin \
         libwayland-dev \
         libxcb-cursor-dev \

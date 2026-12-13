@@ -2,7 +2,7 @@ add_library(sa3_text_encoder STATIC)
 
 target_include_directories(sa3_text_encoder PUBLIC ${CMAKE_CURRENT_LIST_DIR}/..)
 
-target_link_libraries(sa3_text_encoder PUBLIC sa3_ml TamberRuntimeTokenizer)
+target_link_libraries(sa3_text_encoder PUBLIC sa3_ml Miro)
 
 target_sources(sa3_text_encoder PRIVATE
         Tokenizer/BpeTokenizer.cpp

@@ -1,9 +1,8 @@
 #pragma once
 
-#include <Tamber/Tokenizer/GenericRuntimeTokenizer.h>
-
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace eacp::SA3TextEncoder
@@ -22,11 +21,14 @@ public:
     TokenizeResult encode(const std::string& text, int maxLength) const;
 
 private:
-    using RuntimeTables = Tamber::GenericRuntimeTokenizer::RuntimeTables;
+    BpeTokenizer() = default;
 
-    BpeTokenizer(RuntimeTables tablesToUse, int padTokenIdToUse);
+    std::vector<std::string> symbolsFor(const std::string& normalized) const;
+    void mergeSymbols(std::vector<std::string>& symbols) const;
+    int idFor(const std::string& symbol) const;
 
-    RuntimeTables tables;
-    int padTokenId;
+    std::unordered_map<std::string, int> vocab;
+    std::unordered_map<std::string, int> mergeRank;
+    int padTokenId = 0;
 };
 } // namespace eacp::SA3TextEncoder
